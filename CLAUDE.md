@@ -51,7 +51,7 @@ The project implements a **recursive-descent LL(1) parser** for the **Oberon-07*
 
 **Type guard selector `(T)`**: The grammar allows `selector = "(" qualident ")"` inside a designator. To keep LL(1) without extra lookahead, `(` is *not* consumed inside `parseDesignator`. The caller (`parseFactor` / `parseStatement`) handles `(` as `ActualParameters`. The semantic phase distinguishes type guards from procedure calls.
 
-**`std::format` unavailability**: GCC 12 does not ship `<format>`. A variadic `fmt()` helper using `std::ostringstream` is defined at the top of `parser.cpp` instead.
+**Linux host compiler**: GCC 14.2 (Debian 13), with full C++20 support including `<format>`; `parser.cpp` builds its error messages with `std::format`.
 
 ### Grammar reference
 

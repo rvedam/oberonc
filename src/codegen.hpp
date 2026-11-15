@@ -173,6 +173,7 @@ class CodeGen {
 
     llvm::Value* genExpr(const Expr& e);
     AddrResult genAddr(const Designator& d, size_t maxSelectors = SIZE_MAX);
+    llvm::Value* castAddrTo(llvm::Value* addr, const OberonTypePtr& ty, const char* name);
     std::vector<llvm::Value*> genArgs(const std::vector<ExprPtr>* actuals, llvm::FunctionType* fty,
                                       const std::vector<Formal>* formals);
     void genArrayOrRecordCopy(llvm::Value* dst, OberonTypePtr dstTy, const Expr& src,

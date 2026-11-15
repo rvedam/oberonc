@@ -611,6 +611,8 @@ Planned work after the boot smoke tests (504191d), in the order we intend to do 
 | 3 | `Modules.Load` for statically linked modules | 📋 TODO |
 | 4 | Persistent file system / storage layer (see the backlog section above) | 📋 TODO |
 | 5 | Coverage report tool: one command that builds instrumented, runs every test and writes a report (follow-up to 1) | 📋 TODO |
+| 6 | Cross-platform smoke tests: the same `ctest -L smoke` command on Linux and macOS | 📋 TODO |
+| 7 | Follow-ups from the 2026-11-07 code review of the Bug 9 fix | 📋 TODO |
 
 ### 1. Coverage-gap tests — 🚧 IN PROGRESS
 
@@ -658,3 +660,33 @@ Tracked in the "Design a persistent file system / storage layer" backlog section
 
 - [ ] One command (a script or a CMake target) that configures an instrumented build tree with `-DENABLE_COVERAGE=ON`, runs all unit tests (and optionally the smoke tests), merges the profiles with `llvm-profdata` and writes a report with `llvm-cov` (a text summary per file plus HTML)
 - [ ] Document it in CLAUDE.md
+
+### 6. Cross-platform smoke tests — 📋 TODO (added 2026-11-07)
+
+Goal: `ctest -L smoke` runs the same way on Linux and macOS.
+
+Today the smoke tests are registered only in the `KERNEL_ARCH MATCHES "^apple-(aarch64|x86_64)$"` branch of CMakeLists.txt. The Linux `x86_64`/`aarch64` branches are the legacy gcc/ld + hardcoded `llc-14` path: they build only the Hello `kernel`, so on Linux `ctest -L smoke` finds no tests. The "apple" branch is really a generic clang/lld cross build; its only Mac-specific part is the default `LLVM18_BIN=/opt/homebrew/opt/llvm@18/bin`.
+
+Workaround verified on Linux (Debian 13, 2026-11-01; all 3 smoke tests pass per arch):
+
+```bash
+cmake -S . -B <dir> -DKERNEL_ARCH=apple-x86_64 \
+      -DLLVM18_BIN=/usr/lib/llvm-19/bin -DBARE_LD=/usr/bin/ld.lld-19
+cmake --build <dir> && (cd <dir> && ctest -L smoke)
+```
+
+Decisions still open:
+- [ ] Approach:
+  - **A** (recommended): one generic branch, `KERNEL_ARCH=x86_64|aarch64`, `apple-*` kept as deprecated aliases, tools found with `find_program` (override → Homebrew → `/usr/lib/llvm-N/bin` → `-N`-suffixed names), legacy branches dropped.
+  - **B**: minimal. Add tool discovery to the apple branch only; Linux uses the `apple-*` values.
+  - **C**: like A, but keep the legacy branches as `legacy-*`.
+- [ ] Toolchain policy: `llc` from oberonc's own LLVM (`LLVM_TOOLS_BINARY_DIR`) plus any clang/ld.lld found (recommended), or the newest toolchain found.
+- [ ] Print a configure-time message naming missing tools instead of silently registering zero tests.
+- [ ] Update `build_kernel.sh` and the CLAUDE.md build docs.
+- [ ] Write the plan in `compiler-smoke-tests-plan.md`.
+
+### 7. Follow-ups from the 2026-11-07 code review of the Bug 9 fix — 📋 TODO
+
+- [ ] **Type CASE on an imported variable**: `CASE M.v OF Derived: ... END` skips narrowing entirely, because `genCase` looks up a symbol only when `cd.module` is empty. Imported variables are registered as `M_v` (see `genAddr`). Bug predates the fix; needs its own failing test first.
+- [ ] **Share test compile code**: `tryCompileVerify` in `tests/test_codegen.cpp` repeats `tryCompile`'s lex/parse/CodeGen/setModulePaths/generate steps. Factor out a shared helper or add a `verify` flag.
+- [ ] **`ptrPtrTy()` helper**: the `i8**` type is built by hand in `getRuntimeHelper` and again near the `SYSTEM` code in `codegen_gen.cpp`. Add a `ptrPtrTy()` next to `ptrTy()`.

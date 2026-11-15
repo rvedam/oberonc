@@ -3,10 +3,22 @@
 #include "parser.hpp"
 #include "codegen.hpp"
 
+#include <llvm/IR/LLVMContext.h>
+#include <llvm/IR/Module.h>
+#include <llvm/IRReader/IRReader.h>
+#include <llvm/Support/MemoryBuffer.h>
+#include <llvm/Support/SourceMgr.h>
+#include <llvm/Support/raw_ostream.h>
+
 #include <array>
+#include <cerrno>
+#include <csignal>
 #include <string>
 #include <fstream>
 #include <sstream>
+
+#include <sys/wait.h>
+#include <unistd.h>
 
 // The directory that holds TypeExporter.Mod and other test fixture modules.
 // Injected by CMake so the tests work regardless of working directory.
@@ -33,6 +45,120 @@ static std::string tryCompile(const std::string& src, const std::string& modDir 
         // ParseError derives from std::runtime_error; catches both.
         return e.what();
     }
+}
+
+// Compile an Oberon source string AND verify the resulting LLVM module.
+//
+// tryCompile() above only calls CodeGen::generate(), which builds IR but
+// never runs llvm::verifyModule — only writeIR() does. The real `oberonc`
+// CLI always calls writeIR() or writeObject() after generate(), so a codegen
+// bug that builds invalid IR (e.g. a type-mismatched store) can pass every
+// tryCompile()-based test while still failing on a real module. Use this
+// helper for tests asserting that emitted IR is actually valid.
+//
+// The emitted text is also parsed back, as llc does: under LLVM 14 the
+// verifier does not check a load's type against its pointer operand's
+// pointee type, but the IR parser rejects the mismatch.
+static std::string tryCompileVerify(const std::string& src,
+                                    const std::string& modDir = TEST_MODULE_DIR) {
+    try {
+        Lexer lex(src, "<test>");
+        Parser parser(lex);
+        Module mod = parser.parseModule();
+        CodeGen cg(mod.name);
+        cg.setModulePaths(std::array<std::string, 1>{modDir});
+        cg.generate(mod);
+        std::string ir; // null-terminated, as the IR parser requires
+        llvm::raw_string_ostream os(ir);
+        cg.writeIR(os); // throws std::runtime_error on verification failure
+        os.flush();
+
+        llvm::LLVMContext ctx;
+        llvm::SMDiagnostic diag;
+        llvm::MemoryBufferRef buf(ir, "<test.ll>");
+        if (!llvm::parseIR(buf, diag, ctx)) {
+            std::string msg;
+            llvm::raw_string_ostream ms(msg);
+            diag.print("<test.ll>", ms);
+            return ms.str();
+        }
+        return "";
+    } catch (const std::runtime_error& e) {
+        return e.what();
+    }
+}
+
+// Run tryCompileVerify(src) in a forked child process. With an
+// assertion-enabled LLVM build, a typed-pointer mismatch aborts the process
+// instead of throwing; the fork confines that to the one test. Returns ""
+// on success, otherwise the child's error text (sent back through a pipe)
+// or a description of how the child died.
+static std::string tryCompileVerifyInChild(const std::string& src) {
+    int fds[2];
+    if (pipe(fds) != 0)
+        return "pipe() failed";
+    pid_t pid = fork();
+    if (pid < 0) {
+        close(fds[0]);
+        close(fds[1]);
+        return "fork() failed";
+    }
+    if (pid == 0) {
+        // Child: never return into Catch2, whatever happens. Restore the
+        // default handlers Catch2 replaced, so a crash here just ends the
+        // child instead of printing a second Catch2 report.
+        for (int sig : {SIGABRT, SIGSEGV, SIGBUS, SIGILL, SIGFPE})
+            std::signal(sig, SIG_DFL);
+        close(fds[0]);
+        auto report = [&](const std::string& msg) {
+            const char* p = msg.data();
+            size_t left = msg.size();
+            while (left > 0) {
+                ssize_t w = write(fds[1], p, left);
+                if (w <= 0)
+                    break;
+                p += w;
+                left -= static_cast<size_t>(w);
+            }
+        };
+        int code = 2;
+        try {
+            std::string err = tryCompileVerify(src);
+            report(err);
+            code = err.empty() ? 0 : 1;
+        } catch (const std::exception& e) {
+            report(std::string("uncaught exception: ") + e.what());
+        } catch (...) {
+            report("uncaught non-standard exception");
+        }
+        _exit(code);
+    }
+    // Parent: drain the pipe before waiting, so a long message can't block
+    // the child on a full pipe.
+    close(fds[1]);
+    std::string out;
+    std::array<char, 4096> buf{};
+    ssize_t n = 0;
+    while ((n = read(fds[0], buf.data(), buf.size())) > 0 || (n < 0 && errno == EINTR))
+        if (n > 0)
+            out.append(buf.data(), static_cast<size_t>(n));
+    close(fds[0]);
+    int status = 0;
+    pid_t waited = 0;
+    do {
+        waited = waitpid(pid, &status, 0);
+    } while (waited < 0 && errno == EINTR);
+    if (waited != pid)
+        return "waitpid() failed";
+    if (WIFSIGNALED(status))
+        return "compile crashed with signal " + std::to_string(WTERMSIG(status)) +
+               (out.empty() ? "" : ": " + out);
+    if (!WIFEXITED(status))
+        return "child ended abnormally";
+    if (WEXITSTATUS(status) != 0)
+        return out.empty() ? "child exited with status " + std::to_string(WEXITSTATUS(status))
+                           : out;
+    return "";
 }
 
 static std::string readFile(const std::string& path) {
@@ -282,5 +408,214 @@ BEGIN
   Eat("E");
 END CharTest.
 )");
+    CHECK(err.empty());
+}
+
+// -----------------------------------------------------------------------
+// Bug 8: whole-array `:=` assignment must copy bytes, not a decayed pointer.
+//
+// genExpr's designator path decays a fixed array to a pointer to its first
+// element — correct for an open-array actual parameter, wrong as the plain
+// RHS of `:=`. Found compiling project-oberon/Modules.Mod
+// (`importing := name`). Uses tryCompileVerify() because the defect builds
+// "successfully" under generate() alone; only llvm::verifyModule catches the
+// type mismatch under typed-pointer LLVM 14.
+// -----------------------------------------------------------------------
+
+TEST_CASE("Array assignment: fixed ARRAY OF CHAR copies bytes, not a pointer", "[codegen][array]") {
+    auto err = tryCompileVerify(R"(
+MODULE ArrayAssignTest;
+  VAR src, dst: ARRAY 8 OF CHAR;
+BEGIN
+  dst := src
+END ArrayAssignTest.
+)");
+    CHECK(err.empty());
+}
+
+TEST_CASE("Array assignment: open-array parameter copied into fixed-size global",
+          "[codegen][array]") {
+    // Mirrors project-oberon/Modules.Mod — "importing := name" where `name`
+    // is an open-array parameter and `importing` a fixed ARRAY 8 OF CHAR.
+    auto err = tryCompileVerify(R"(
+MODULE ArrayAssignTest2;
+  VAR importing: ARRAY 8 OF CHAR;
+  PROCEDURE SetImporting(name: ARRAY OF CHAR);
+  BEGIN
+    importing := name
+  END SetImporting;
+BEGIN
+END ArrayAssignTest2.
+)");
+    CHECK(err.empty());
+}
+
+// -----------------------------------------------------------------------
+// Bug 9: CASE type-guard field access on a narrowed VAR parameter must not
+// abort the process.
+//
+// Inside a CASE branch, genCase narrows Symbol::type to the branch's type,
+// but Symbol::llvmVal still points to the base type. A field access in the
+// branch must cast that pointer to the narrowed type first; otherwise the
+// field GEP uses the larger, derived struct type on a pointer to the base
+// struct. Found in project-oberon/Oberon.Mod's HandleFiller.
+//
+// How the bug shows up depends on the code path: the VAR-parameter case
+// trips an assertion in LLVM's inline IRBuilder code (the llvm-14 headers
+// are built with assertions on) and aborts with SIGABRT; the pointer case
+// emits IR that the IR parser (and llc-14) rejects. The compile runs in a
+// forked child so an abort fails only this test.
+// -----------------------------------------------------------------------
+
+TEST_CASE("CASE type guard: field access on narrowed VAR parameter does not abort",
+          "[codegen][case]") {
+    std::string src = R"(
+MODULE TypeGuardCaseTest;
+  TYPE Base = RECORD END;
+       Derived = RECORD (Base) x: INTEGER END;
+  PROCEDURE Handle(VAR M: Base);
+  BEGIN
+    CASE M OF
+    Derived: M.x := 1
+    END
+  END Handle;
+BEGIN
+END TypeGuardCaseTest.
+)";
+    auto err = tryCompileVerifyInChild(src);
+    INFO(err);
+    CHECK(err.empty());
+}
+
+TEST_CASE("CASE type guard: field access on narrowed POINTER variable does not abort",
+          "[codegen][case]") {
+    // Same bug through a pointer: `p.x` is an implicit deref then field
+    // access (the qualident `r.x` path in genAddr).
+    std::string src = R"(
+MODULE TypeGuardCasePtrTest;
+  TYPE Base = POINTER TO BaseDesc;
+       BaseDesc = RECORD END;
+       Derived = POINTER TO DerivedDesc;
+       DerivedDesc = RECORD (BaseDesc) x: INTEGER END;
+  PROCEDURE Handle(p: Base);
+  BEGIN
+    CASE p OF
+    Derived: p.x := 1
+    END
+  END Handle;
+BEGIN
+END TypeGuardCasePtrTest.
+)";
+    auto err = tryCompileVerifyInChild(src);
+    INFO(err);
+    CHECK(err.empty());
+}
+
+TEST_CASE("CASE type guard: a branch with several type labels is rejected", "[codegen][case]") {
+    // Oberon-07 (and Wirth's ORP) allow one type per type-CASE branch.
+    // Accepting "D1, D2:" would give m one static type (D1) in the branch
+    // while it might hold a D2, silently addressing D2's fields with D1's
+    // layout.
+    auto err = tryCompile(R"(
+MODULE TypeCaseMultiLabel;
+  TYPE Base = RECORD END;
+       D1 = RECORD (Base) a: CHAR; f: INTEGER END;
+       D2 = RECORD (Base) f: INTEGER END;
+  PROCEDURE Handle(VAR m: Base);
+  BEGIN
+    CASE m OF
+    D1, D2: m.f := 1
+    END
+  END Handle;
+BEGIN
+END TypeCaseMultiLabel.
+)");
+    INFO(err);
+    CHECK(err.find("one type") != std::string::npos);
+}
+
+TEST_CASE("CASE type guard: record label on a pointer variable is rejected", "[codegen][case]") {
+    // Treating p as a record would write p.x into p's own stack slot.
+    auto err = tryCompile(R"(
+MODULE TypeCaseKindA;
+  TYPE Base = POINTER TO BaseDesc;
+       BaseDesc = RECORD END;
+       DerivedDesc = RECORD (BaseDesc) x: INTEGER END;
+  PROCEDURE Handle(p: Base);
+  BEGIN
+    CASE p OF
+    DerivedDesc: p.x := 1
+    END
+  END Handle;
+BEGIN
+END TypeCaseKindA.
+)");
+    INFO(err);
+    CHECK(err.find("same kind") != std::string::npos);
+}
+
+TEST_CASE("CASE type guard: pointer label on a record variable is rejected", "[codegen][case]") {
+    auto err = tryCompile(R"(
+MODULE TypeCaseKindB;
+  TYPE Base = POINTER TO BaseDesc;
+       BaseDesc = RECORD END;
+       Derived = POINTER TO DerivedDesc;
+       DerivedDesc = RECORD (BaseDesc) x: INTEGER END;
+  PROCEDURE Handle(VAR m: BaseDesc);
+  BEGIN
+    CASE m OF
+    Derived: m.x := 1
+    END
+  END Handle;
+BEGIN
+END TypeCaseKindB.
+)");
+    INFO(err);
+    CHECK(err.find("same kind") != std::string::npos);
+}
+
+TEST_CASE("Type guard: record guard in expression position emits valid IR", "[codegen][case]") {
+    // v(T) as a whole value reads the variable with T's layout, so the
+    // address must be cast to T first. Same defect class as Bug 9.
+    auto err = tryCompileVerifyInChild(R"(
+MODULE ExprGuardTest;
+  TYPE Base = RECORD END;
+       Derived = RECORD (Base) x: INTEGER END;
+  PROCEDURE Handle(VAR m: Base);
+    VAR d: Derived;
+  BEGIN
+    d := m(Derived)
+  END Handle;
+BEGIN
+END ExprGuardTest.
+)");
+    INFO(err);
+    CHECK(err.empty());
+}
+
+// -----------------------------------------------------------------------
+// Runtime type-test helpers (__oberon_is, __oberon_ptrtag) must emit IR
+// that typed-pointer LLVM accepts: loading an i8* from an i8* address needs
+// the address bitcast to i8** first. Opaque-pointer LLVM (18) hides this;
+// llc-14 rejected Oberon/MenuViewers/TextFrames/Edit/System with
+// "explicit pointee type doesn't match operand's pointee type".
+// -----------------------------------------------------------------------
+
+TEST_CASE("Type test: IS on records and pointers emits parseable IR", "[codegen][case]") {
+    auto err = tryCompileVerifyInChild(R"(
+MODULE IsTest;
+  TYPE Base = POINTER TO BaseDesc;
+       BaseDesc = RECORD END;
+       Derived = POINTER TO DerivedDesc;
+       DerivedDesc = RECORD (BaseDesc) x: INTEGER END;
+  VAR p: Base; b: BOOLEAN;
+  PROCEDURE Handle(VAR M: BaseDesc): BOOLEAN;
+  BEGIN RETURN M IS DerivedDesc
+  END Handle;
+BEGIN
+  b := p IS Derived
+END IsTest.
+)");
+    INFO(err);
     CHECK(err.empty());
 }

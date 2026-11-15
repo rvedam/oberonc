@@ -61,6 +61,16 @@ OberonTypePtr CodeGen::typeOfDesig(const Designator& d) {
 }
 
 // -----------------------------------------------------------------------
+// Reinterpret an address as pointing to ty (for type guards and narrowing).
+// Typed-pointer LLVM needs the cast before a load or field GEP with ty's
+// layout; with opaque pointers the types already match and this is a no-op.
+// -----------------------------------------------------------------------
+llvm::Value* CodeGen::castAddrTo(llvm::Value* addr, const OberonTypePtr& ty, const char* name) {
+    llvm::Type* want = llvm::PointerType::get(toLLVM(ty), 0);
+    return addr->getType() == want ? addr : b_->CreateBitCast(addr, want, name);
+}
+
+// -----------------------------------------------------------------------
 // Address generator  – returns a pointer to the location + its type
 // -----------------------------------------------------------------------
 CodeGen::AddrResult CodeGen::genAddr(const Designator& d, size_t maxSelectors) {
@@ -150,10 +160,7 @@ CodeGen::AddrResult CodeGen::genAddr(const Designator& d, size_t maxSelectors) {
             // Emit a bitcast so subsequent field GEPs use T's struct layout.
             OberonTypePtr g = resolveTypeName(tgs->module, tgs->qualident);
             if (g) {
-                llvm::Type* newLLVMTy = toLLVM(g);
-                llvm::Type* newPtrTy = llvm::PointerType::get(newLLVMTy, 0);
-                if (base->getType() != newPtrTy)
-                    base = b_->CreateBitCast(base, newPtrTy, "typeguard");
+                base = castAddrTo(base, g, "typeguard");
                 ty = g;
             }
         }
@@ -718,6 +725,7 @@ llvm::Function* CodeGen::getRuntimeHelper(const std::string& name) {
     auto* i64 = llvm::Type::getInt64Ty(ctx_);
     auto* i1 = llvm::Type::getInt1Ty(ctx_);
     auto* p = ptrTy();
+    auto* pp = llvm::PointerType::get(p, 0); // i8** (just ptr when opaque)
     llvm::IRBuilder<> b(ctx_);
     auto mk = [&](llvm::Type* ret, std::vector<llvm::Type*> ps) {
         auto* fn = llvm::Function::Create(llvm::FunctionType::get(ret, ps, false),
@@ -782,7 +790,7 @@ llvm::Function* CodeGen::getRuntimeHelper(const std::string& name) {
         t->addIncoming(fn->getArg(0), entry);
         b.CreateCondBr(b.CreateIsNull(t), no, chk);
         b.SetInsertPoint(chk);
-        auto* next = b.CreateLoad(p, t); // td->base is the first field
+        auto* next = b.CreateLoad(p, b.CreateBitCast(t, pp)); // td->base is the first field
         t->addIncoming(next, chk);
         b.CreateCondBr(b.CreateICmpEQ(t, fn->getArg(1)), yes, loop);
         b.SetInsertPoint(yes);
@@ -801,7 +809,7 @@ llvm::Function* CodeGen::getRuntimeHelper(const std::string& name) {
         b.CreateCondBr(b.CreateIsNull(fn->getArg(0)), nil, load);
         b.SetInsertPoint(load);
         auto* hdr = b.CreateGEP(i8, fn->getArg(0), llvm::ConstantInt::get(i64, -8));
-        b.CreateRet(b.CreateLoad(p, hdr));
+        b.CreateRet(b.CreateLoad(p, b.CreateBitCast(hdr, pp)));
         b.SetInsertPoint(nil);
         b.CreateRet(llvm::ConstantPointerNull::get(p));
         return fn;
@@ -1161,7 +1169,8 @@ llvm::Value* CodeGen::genCallVal(const DesignatorExpr& de) {
         // A record guard reads the variable with T's layout; a pointer guard
         // reinterprets the pointer value.
         if (guardType->kind == TypeKind::Record)
-            return b_->CreateLoad(toLLVM(guardType), addr, "typeguard");
+            return b_->CreateLoad(toLLVM(guardType), castAddrTo(addr, guardType, "typeguard.addr"),
+                                  "typeguard");
         llvm::Value* val = b_->CreateLoad(toLLVM(baseTy), addr, "tg_val");
         return coerce(val, toLLVM(guardType));
     }
@@ -1674,8 +1683,8 @@ void CodeGen::genCase(const CaseStmt& s) {
             return false;
         std::string key = de->desig->module.empty() ? de->desig->ident
                                                     : de->desig->module + "_" + de->desig->ident;
-        return typeTable_.count(key) > 0 ||
-               (!de->desig->module.empty() && typeTable_.count(de->desig->ident) > 0);
+        return typeTable_.contains(key) ||
+               (!de->desig->module.empty() && typeTable_.contains(de->desig->ident));
     };
 
     bool typeGuard =
@@ -1696,25 +1705,34 @@ void CodeGen::genCase(const CaseStmt& s) {
         for (auto& arm : s.arms) {
             if (arm.labels.empty())
                 continue;
-            OberonTypePtr guardType;
-            llvm::Value* cond = llvm::ConstantInt::getFalse(ctx_);
-            for (auto& lr : arm.labels) {
-                OberonTypePtr t = tryGetTypeArg(*lr.lo);
-                if (!t)
-                    error("type CASE label is not a type");
-                if (!guardType)
-                    guardType = t;
-                cond = b_->CreateOr(cond, genIsTest(cd, t));
-            }
+            // One type per CASE branch, as in Oberon-07 and Wirth's ORP:
+            // with "T1, T2:" v could hold a T2 while being treated as a T1.
+            if (arm.labels.size() != 1 || arm.labels[0].hi)
+                error("type CASE branch must have exactly one type label");
+            OberonTypePtr guardType = tryGetTypeArg(*arm.labels[0].lo);
+            if (!guardType)
+                error("type CASE label is not a type");
+            // A record label on a pointer variable (or the reverse) would
+            // reinterpret the variable's own storage as the labelled type.
+            if (OberonTypePtr varType = typeOfDesig(cd);
+                varType && varType->kind != guardType->kind)
+                error("type CASE label must be the same kind of type as the variable "
+                      "(both records or both pointers)");
+            llvm::Value* cond = genIsTest(cd, guardType);
+
             auto* armBB = llvm::BasicBlock::Create(ctx_, "tcase.arm", curFunc_);
             auto* nextBB = llvm::BasicBlock::Create(ctx_, "tcase.next", curFunc_);
             b_->CreateCondBr(cond, armBB, nextBB);
 
             b_->SetInsertPoint(armBB);
+            // Narrow v to the CASE branch's type. Its address must be retyped
+            // too: it still points to the base type, and a field GEP with the
+            // larger narrowed struct type would not match under typed pointers.
             Symbol saved;
             if (sym) {
                 saved = *sym;
                 sym->type = guardType;
+                sym->llvmVal = castAddrTo(sym->llvmVal, guardType, "case.narrow");
             }
             genStmts(arm.body);
             if (sym)

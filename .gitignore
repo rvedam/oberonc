@@ -1,4 +1,4 @@
-build/
+build*/
 .cache/
 .claude/
 *.o
@@ -11,3 +11,10 @@ build/
 *.swp
 tests/Hello
 tests/Features
+# Locally built test executables
+tests/MathExample
+tests/MyMath
+tests/SysTest
+# Local backups
+build.log
+project-oberon/*.zip
