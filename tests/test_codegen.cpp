@@ -20,10 +20,9 @@
 
 // Compile an Oberon source string, searching modDir for imports.
 // Returns "" on success, or the exception message on failure.
-static std::string tryCompile(const std::string& src,
-                               const std::string& modDir = TEST_MODULE_DIR) {
+static std::string tryCompile(const std::string& src, const std::string& modDir = TEST_MODULE_DIR) {
     try {
-        Lexer  lex(src, "<test>");
+        Lexer lex(src, "<test>");
         Parser parser(lex);
         Module mod = parser.parseModule();
         CodeGen cg(mod.name);
@@ -38,7 +37,8 @@ static std::string tryCompile(const std::string& src,
 
 static std::string readFile(const std::string& path) {
     std::ifstream f(path);
-    if (!f) return "";
+    if (!f)
+        return "";
     std::ostringstream ss;
     ss << f.rdbuf();
     return ss.str();
@@ -135,8 +135,7 @@ END Importer.
     CHECK(err.empty());
 }
 
-TEST_CASE("loadModuleInterface: import alias resolves types correctly",
-          "[codegen][import]") {
+TEST_CASE("loadModuleInterface: import alias resolves types correctly", "[codegen][import]") {
     // IMPORT TE := TypeExporter — alias "TE" is used to reference the types.
     auto err = tryCompile(R"(
 MODULE Importer;
@@ -148,8 +147,7 @@ END Importer.
     CHECK(err.empty());
 }
 
-TEST_CASE("loadModuleInterface: non-exported type is NOT importable",
-          "[codegen][import]") {
+TEST_CASE("loadModuleInterface: non-exported type is NOT importable", "[codegen][import]") {
     // PrivateHelper is defined in TypeExporter but not exported (no *).
     // Trying to use it in an importing module must fail.
     auto err = tryCompile(R"(
@@ -189,8 +187,7 @@ END Importer.
 // compared against a CHAR variable.
 // -----------------------------------------------------------------------
 
-TEST_CASE("Char literal: hex char constants 0AX-0EX in direct comparison",
-          "[codegen][char]") {
+TEST_CASE("Char literal: hex char constants 0AX-0EX in direct comparison", "[codegen][char]") {
     auto err = tryCompile(R"(
 MODULE CharTest;
   VAR ch: CHAR;
@@ -205,8 +202,7 @@ END CharTest.
     CHECK(err.empty());
 }
 
-TEST_CASE("Char literal: single-char strings A-E in direct comparison",
-          "[codegen][char]") {
+TEST_CASE("Char literal: single-char strings A-E in direct comparison", "[codegen][char]") {
     auto err = tryCompile(R"(
 MODULE CharTest;
   VAR ch: CHAR;
@@ -256,8 +252,7 @@ END CharTest.
     CHECK(err.empty());
 }
 
-TEST_CASE("Char literal: assigned to CHAR variable",
-          "[codegen][char]") {
+TEST_CASE("Char literal: assigned to CHAR variable", "[codegen][char]") {
     auto err = tryCompile(R"(
 MODULE CharTest;
   CONST cr = 0DX;
@@ -272,8 +267,7 @@ END CharTest.
     CHECK(err.empty());
 }
 
-TEST_CASE("Char literal: passed as CHAR procedure argument",
-          "[codegen][char]") {
+TEST_CASE("Char literal: passed as CHAR procedure argument", "[codegen][char]") {
     // Char literal or const passed to a CHAR parameter must emit i8, not ptr.
     auto err = tryCompile(R"(
 MODULE CharTest;
