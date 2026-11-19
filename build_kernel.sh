@@ -8,7 +8,8 @@
 #   -a, --arch ARCH     Target architecture: x86_64 (default) or aarch64
 #   -o, --output FILE   Output file (default: kernel_<arch>.iso / kernel_<arch>.elf)
 #   -B, --build-dir DIR CMake build tree with oberonc + the bare runtime for ARCH
-#                       (default: build/; on macOS, build_x86_64/ for x86_64)
+#                       (default: build/, or build_<arch>/ if build/ is
+#                       configured for the other architecture)
 #   --iso               Force ISO output even if grub-mkrescue is unavailable
 #   --elf               Produce a raw ELF only (skip ISO creation)
 #   --debug-info        Emit DWARF debug info (passes --debugger-tune=gdb --dwarf-version=4 to llc)
@@ -24,21 +25,16 @@
 # The first .Mod file is the "main" module (provides oberon_main).
 # Any additional .Mod files are compiled as dependency modules (--init-only).
 #
-# Requirements (Linux host):
-#   - cmake-built tree at ./build/  (cmake -B build && cmake --build build)
-#   - llc-14 (x86_64) or llc (aarch64)
-#   - ld (binutils, same arch as target)
-#   - grub-mkrescue + xorriso (for ISO output on x86_64)
-#   - aarch64-linux-gnu-{g++,ld} (for aarch64 cross-compilation)
+# Requirements (Linux and macOS hosts):
+#   - a CMake build tree configured for the target architecture, e.g.
+#       cmake -B build         -DKERNEL_ARCH=x86_64
+#       cmake -B build_aarch64 -DKERNEL_ARCH=aarch64
+#     CMake finds the tools (llc from oberonc's LLVM; clang and ld.lld from
+#     any LLVM) and this script uses the same ones (BARE_LLC, BARE_LD).
+#   - grub-mkrescue + xorriso (optional, for an x86_64 ISO on Linux)
 #   - gdb (optional, for --gdb)
 #   - qemu-system-{x86_64,aarch64} (for --run)
-#
-# Requirements (macOS host, cross-compiling with Homebrew LLVM 18):
-#   - a build tree configured for the target architecture:
-#       cmake -B build -DKERNEL_ARCH=apple-aarch64
-#       cmake -B build_x86_64 -DKERNEL_ARCH=apple-x86_64
-#   - llc and ld.lld from $LLVM18_BIN (default /opt/homebrew/opt/llvm@18/bin)
-#   - no ISO is built; QEMU boots the ELF directly (-kernel)
+# On macOS no ISO is built; QEMU boots the ELF directly (-kernel).
 
 set -euo pipefail
 
@@ -106,11 +102,25 @@ esac
 # Locate tools
 # ---------------------------------------------------------------------------
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+# Reads a cache entry (NAME:TYPE=value) from a build tree's CMakeCache.txt.
+cache_get() {
+    sed -n "s/^$2:[A-Z]*=//p" "$1/CMakeCache.txt" 2>/dev/null
+}
+# The kernel architecture a build tree is configured for (apple-<arch> is a
+# deprecated alias of <arch>).
+configured_arch() {
+    local a
+    a="$(cache_get "$1" KERNEL_ARCH)"
+    echo "${a#apple-}"
+}
+
+BUILD_DIR_GIVEN=1
 if [[ -z "$BUILD_DIR" ]]; then
-    if [[ "$HOST_OS" == "Darwin" && "$ARCH" == "x86_64" ]]; then
-        BUILD_DIR="$SCRIPT_DIR/build_x86_64"
-    else
-        BUILD_DIR="$SCRIPT_DIR/build"
+    BUILD_DIR_GIVEN=0
+    BUILD_DIR="$SCRIPT_DIR/build"
+    if [[ "$(configured_arch "$BUILD_DIR")" != "$ARCH" \
+          && -f "$SCRIPT_DIR/build_$ARCH/CMakeCache.txt" ]]; then
+        BUILD_DIR="$SCRIPT_DIR/build_$ARCH"
     fi
 fi
 OBERONC="$BUILD_DIR/oberonc"
@@ -122,35 +132,38 @@ if [[ ! -x "$OBERONC" ]]; then
     exit 1
 fi
 
-# On macOS the build tree must have been configured for this architecture
-# (the apple-* CMake blocks build the runtime and boot stub for one target).
-if [[ "$HOST_OS" == "Darwin" ]]; then
-    CONFIGURED_ARCH="$(sed -n 's/^KERNEL_ARCH:[A-Z]*=//p' "$BUILD_DIR/CMakeCache.txt" 2>/dev/null)"
-    if [[ "$CONFIGURED_ARCH" != "apple-$ARCH" ]]; then
-        echo "error: $BUILD_DIR is configured for KERNEL_ARCH='$CONFIGURED_ARCH'"
-        echo "  Run: cmake -B $BUILD_DIR -DKERNEL_ARCH=apple-$ARCH"
-        exit 1
+# The build tree builds the runtime and boot stub for one architecture.
+CONFIGURED_ARCH="$(configured_arch "$BUILD_DIR")"
+if [[ "$CONFIGURED_ARCH" != "$ARCH" ]]; then
+    echo "error: $BUILD_DIR is configured for KERNEL_ARCH='$CONFIGURED_ARCH', not '$ARCH'"
+    echo "  Make a separate build tree for $ARCH:"
+    echo "    cmake -B build_$ARCH -DKERNEL_ARCH=$ARCH && cmake --build build_$ARCH -j"
+    if [[ "$BUILD_DIR_GIVEN" -eq 1 ]]; then
+        echo "  and pass -B build_$ARCH."
+    else
+        echo "  This script then uses build_$ARCH/ for --arch $ARCH."
     fi
-    # Use the same LLVM 18 toolchain that CMake built the runtime with.
-    CACHED_LLVM_BIN="$(sed -n 's/^LLVM18_BIN:[A-Z]*=//p' "$BUILD_DIR/CMakeCache.txt" 2>/dev/null)"
-    LLVM18_BIN="${CACHED_LLVM_BIN:-${LLVM18_BIN:-/opt/homebrew/opt/llvm@18/bin}}"
+    exit 1
 fi
 
-# llc: Homebrew LLVM 18 on macOS; otherwise prefer llc-14 (matches the LLVM
-# version used to build oberonc on Debian/Ubuntu)
-find_llc() {
-    if [[ "$HOST_OS" == "Darwin" ]]; then
-        echo "$LLVM18_BIN/llc"; return
-    fi
-    for c in llc-14 llc; do
-        if command -v "$c" &>/dev/null; then echo "$c"; return; fi
-    done
-    echo ""
-}
-LLC="$(find_llc)"
-if [[ -z "$LLC" ]] || ! command -v "$LLC" &>/dev/null; then
-    echo "error: llc not found (install llvm-14 or llvm, or llvm@18 via Homebrew)"; exit 1
+# CMake leaves the kernel targets out when a kernel tool is missing.
+if [[ "$(cache_get "$BUILD_DIR" BARE_KERNEL_TARGETS)" != "ON" ]]; then
+    echo "error: $BUILD_DIR has no kernel targets; at its last configure CMake was missing:"
+    echo "  $(cache_get "$BUILD_DIR" BARE_MISSING)"
+    echo "  Install them (or set the named -D options) and reconfigure $BUILD_DIR."
+    exit 1
 fi
+
+# Use the llc and ld.lld that CMake found (and built the runtime with).
+LLC="$(cache_get "$BUILD_DIR" BARE_LLC)"
+LINKER="$(cache_get "$BUILD_DIR" BARE_LD)"
+for tool in "$LLC" "$LINKER"; do
+    if [[ ! -x "$tool" ]]; then
+        echo "error: kernel tool '$tool' from $BUILD_DIR/CMakeCache.txt not found"
+        echo "  Reconfigure $BUILD_DIR; CMake's warning names the missing tools."
+        exit 1
+    fi
+done
 
 # ---------------------------------------------------------------------------
 # Derive paths from the main module name
@@ -201,36 +214,15 @@ assemble_ll() {
 # Architecture-specific settings
 # ---------------------------------------------------------------------------
 case "$ARCH" in
-x86_64)
-    LLC_ARCH="x86-64"
-    LINKER="ld"
-    LD_EMUL="-m elf_x86_64"
-    LINKER_SCRIPT="$SCRIPT_DIR/runtime/boot/x86_64/kernel.ld"
-    BOOT_OBJ="$BUILD_DIR/CMakeFiles/boot_bare.dir/runtime/boot/x86_64/boot.S.o"
-    RUNTIME_LIB="$BUILD_DIR/liboberon_runtime_bare.a"
-    ;;
-aarch64)
-    LLC_ARCH="aarch64"
-    LINKER="${AARCH64_LD:-aarch64-linux-gnu-ld}"
-    LD_EMUL=""
-    LINKER_SCRIPT="$SCRIPT_DIR/runtime/boot/aarch64/kernel.ld"
-    BOOT_OBJ="$BUILD_DIR/boot.o"
-    RUNTIME_LIB="$BUILD_DIR/liboberon_runtime_bare.a"
-    ;;
+x86_64)  LLC_ARCH="x86-64" ;;
+aarch64) LLC_ARCH="aarch64" ;;
 esac
-LLC_TRIPLE=""
-RUNTIME_TARGETS=(boot_bare oberon_runtime_bare)
-
-# macOS: cross-compile for <arch>-none-elf and link with ld.lld (Apple's ld
-# cannot produce ELF). The apple-* CMake blocks' `kernel_runtime` target builds
-# just boot.o and the runtime archive.
-if [[ "$HOST_OS" == "Darwin" ]]; then
-    LLC_TRIPLE="-mtriple=${ARCH}-none-elf"
-    LINKER="$LLVM18_BIN/ld.lld"
-    LD_EMUL=""
-    BOOT_OBJ="$BUILD_DIR/boot.o"
-    RUNTIME_TARGETS=(kernel_runtime)
-fi
+LLC_TRIPLE="-mtriple=${ARCH}-none-elf"
+LINKER_SCRIPT="$SCRIPT_DIR/runtime/boot/$ARCH/kernel.ld"
+BOOT_OBJ="$BUILD_DIR/boot.o"
+RUNTIME_LIB="$BUILD_DIR/liboberon_runtime_bare.a"
+# Builds just boot.o and the runtime archive.
+RUNTIME_TARGETS=(kernel_runtime)
 
 # ---------------------------------------------------------------------------
 # Make sure the cmake-built boot+runtime artefacts are up to date
@@ -281,8 +273,7 @@ echo "==> Linking $ARCH ELF kernel → $ELF_OUT..."
 # Remove any previous image so a failed link can never leave a stale kernel.
 rm -f "$ELF_OUT"
 LINK_STATUS=0
-# shellcheck disable=SC2086
-"$LINKER" $LD_EMUL \
+"$LINKER" \
     -T "$LINKER_SCRIPT" \
     "$BOOT_OBJ" \
     "${OBJ_FILES[@]}" \

@@ -141,129 +141,145 @@ add_custom_command(
 add_custom_target(generate_hello_ll
     DEPENDS ${CMAKE_SOURCE_DIR}/tests/Hello.ll)
 
-# ---- Architecture selection for bare-metal targets --------------------------
-set(KERNEL_ARCH "x86_64" CACHE STRING
-    "Target architecture for bare-metal kernel (x86_64, aarch64, apple-aarch64, apple-x86_64)")
-set_property(CACHE KERNEL_ARCH PROPERTY STRINGS x86_64 aarch64 apple-aarch64 apple-x86_64)
-message(STATUS "Bare-metal kernel architecture: ${KERNEL_ARCH}")
+# ---- Bare-metal kernels: architecture -----------------------------------------
+# One toolchain on every host: clang --target=<arch>-none-elf for the runtime
+# and boot stub, llc for Oberon IR, ld.lld for ELF output. The kernels run
+# under QEMU:
+#   aarch64: qemu-system-aarch64 -M virt (PL011 UART, ramfb display)
+#   x86_64:  qemu-system-x86_64 PVH boot (COM1 UART, Bochs VBE display)
+# KERNEL_ARCH defaults to the host processor on the first configure.
+if(NOT DEFINED CACHE{KERNEL_ARCH})
+    string(TOLOWER "${CMAKE_HOST_SYSTEM_PROCESSOR}" _host_cpu)
+    if(_host_cpu MATCHES "^(arm64|aarch64)$")
+        set(_default_kernel_arch aarch64)
+    else()
+        set(_default_kernel_arch x86_64)
+    endif()
+endif()
+set(KERNEL_ARCH "${_default_kernel_arch}" CACHE STRING
+    "Target architecture for the bare-metal kernels (x86_64, aarch64)")
+set_property(CACHE KERNEL_ARCH PROPERTY STRINGS x86_64 aarch64)
 
-if(KERNEL_ARCH STREQUAL "x86_64")
-
-    # Runtime library — host compiler is correct for x86_64
-    add_library(oberon_runtime_bare STATIC
-        runtime/oberon_runtime_bare.cpp
-        runtime/platform/x86_64/hal.cpp
-        runtime/framebuffer.cpp)
-    target_include_directories(oberon_runtime_bare PUBLIC runtime)
-    target_compile_options(oberon_runtime_bare PRIVATE
-        -ffreestanding -mno-red-zone -O2 -Wall -Wextra -Wpedantic)
-
-    # Boot stub — assembled by the host assembler
-    add_library(boot_bare OBJECT runtime/boot/x86_64/boot.S)
-    target_compile_options(boot_bare PRIVATE -ffreestanding)
-
-    add_custom_target(kernel
-        COMMAND llc-14 --march=x86-64 --filetype=obj
-                ${CMAKE_SOURCE_DIR}/tests/Hello.ll -o ${CMAKE_BINARY_DIR}/hello.o
-        COMMAND ld -m elf_x86_64
-                -T ${CMAKE_SOURCE_DIR}/runtime/boot/x86_64/kernel.ld
-                $<TARGET_OBJECTS:boot_bare>
-                ${CMAKE_BINARY_DIR}/hello.o
-                $<TARGET_FILE:oberon_runtime_bare>
-                -o ${CMAKE_BINARY_DIR}/kernel_x86_64.elf
-        DEPENDS boot_bare oberon_runtime_bare
-        COMMENT "Linking x86-64 bare-metal kernel → kernel_x86_64.elf")
-
-elseif(KERNEL_ARCH STREQUAL "aarch64")
-
-    # Cross-compiler toolchain — override with -DAARCH64_CC= etc. if needed
-    set(AARCH64_CC  "aarch64-linux-gnu-gcc"  CACHE STRING "AArch64 C compiler")
-    set(AARCH64_CXX "aarch64-linux-gnu-g++"  CACHE STRING "AArch64 C++ compiler")
-    set(AARCH64_LD  "aarch64-linux-gnu-ld"   CACHE STRING "AArch64 linker")
-
-    # Runtime objects — must be built with the cross-compiler
-    set(AARCH64_CXXFLAGS -std=c++20 -ffreestanding -O2 -Wall -Wextra -Wpedantic)
-    set(AARCH64_HEADERS
-        ${CMAKE_SOURCE_DIR}/runtime/compat_stdint.hpp
-        ${CMAKE_SOURCE_DIR}/runtime/platform/hal.hpp)
-    add_custom_command(
-        OUTPUT ${CMAKE_BINARY_DIR}/oberon_runtime_bare.o
-        COMMAND ${AARCH64_CXX} ${AARCH64_CXXFLAGS}
-                -I${CMAKE_SOURCE_DIR}/runtime
-                -c ${CMAKE_SOURCE_DIR}/runtime/oberon_runtime_bare.cpp
-                -o ${CMAKE_BINARY_DIR}/oberon_runtime_bare.o
-        DEPENDS ${CMAKE_SOURCE_DIR}/runtime/oberon_runtime_bare.cpp ${AARCH64_HEADERS}
-        COMMENT "Cross-compiling AArch64 bare runtime")
-
-    add_custom_command(
-        OUTPUT ${CMAKE_BINARY_DIR}/hal.o
-        COMMAND ${AARCH64_CXX} ${AARCH64_CXXFLAGS}
-                -I${CMAKE_SOURCE_DIR}/runtime
-                -c ${CMAKE_SOURCE_DIR}/runtime/platform/aarch64/hal.cpp
-                -o ${CMAKE_BINARY_DIR}/hal.o
-        DEPENDS ${CMAKE_SOURCE_DIR}/runtime/platform/aarch64/hal.cpp ${AARCH64_HEADERS}
-        COMMENT "Cross-compiling AArch64 HAL")
-
-    add_custom_command(
-        OUTPUT ${CMAKE_BINARY_DIR}/framebuffer.o
-        COMMAND ${AARCH64_CXX} ${AARCH64_CXXFLAGS}
-                -I${CMAKE_SOURCE_DIR}/runtime
-                -c ${CMAKE_SOURCE_DIR}/runtime/framebuffer.cpp
-                -o ${CMAKE_BINARY_DIR}/framebuffer.o
-        DEPENDS ${CMAKE_SOURCE_DIR}/runtime/framebuffer.cpp ${AARCH64_HEADERS}
-        COMMENT "Cross-compiling AArch64 shared framebuffer")
-
-    add_custom_command(
-        OUTPUT ${CMAKE_BINARY_DIR}/liboberon_runtime_bare.a
-        COMMAND ${CMAKE_AR} rcs
-                ${CMAKE_BINARY_DIR}/liboberon_runtime_bare.a
-                ${CMAKE_BINARY_DIR}/oberon_runtime_bare.o
-                ${CMAKE_BINARY_DIR}/hal.o
-                ${CMAKE_BINARY_DIR}/framebuffer.o
-        DEPENDS ${CMAKE_BINARY_DIR}/oberon_runtime_bare.o
-                ${CMAKE_BINARY_DIR}/hal.o
-                ${CMAKE_BINARY_DIR}/framebuffer.o
-        COMMENT "Archiving AArch64 runtime library")
-
-    # Boot stub — must be assembled by the cross-assembler
-    add_custom_command(
-        OUTPUT ${CMAKE_BINARY_DIR}/boot.o
-        COMMAND ${AARCH64_CC} -ffreestanding
-                -c ${CMAKE_SOURCE_DIR}/runtime/boot/aarch64/boot.S
-                -o ${CMAKE_BINARY_DIR}/boot.o
-        DEPENDS ${CMAKE_SOURCE_DIR}/runtime/boot/aarch64/boot.S
-        COMMENT "Cross-assembling AArch64 boot stub")
-
-    add_custom_target(kernel
-        COMMAND llc --march=aarch64 --filetype=obj
-                ${CMAKE_SOURCE_DIR}/tests/Hello.ll -o ${CMAKE_BINARY_DIR}/hello.o
-        COMMAND ${AARCH64_LD}
-                -T ${CMAKE_SOURCE_DIR}/runtime/boot/aarch64/kernel.ld
-                ${CMAKE_BINARY_DIR}/boot.o
-                ${CMAKE_BINARY_DIR}/hello.o
-                ${CMAKE_BINARY_DIR}/liboberon_runtime_bare.a
-                -o ${CMAKE_BINARY_DIR}/kernel_aarch64.elf
-        DEPENDS ${CMAKE_BINARY_DIR}/boot.o
-                ${CMAKE_BINARY_DIR}/liboberon_runtime_bare.a
-        COMMENT "Linking AArch64 bare-metal kernel → kernel_aarch64.elf")
-
-elseif(KERNEL_ARCH MATCHES "^apple-(aarch64|x86_64)$")
-
-    # Apple Silicon (or Intel Mac) host, cross-compiling with Homebrew LLVM 18:
-    # clang --target=<arch>-none-elf for the runtime and boot stub, llc for
-    # Oberon IR, ld.lld for ELF output. The kernels run under QEMU:
-    #   apple-aarch64: qemu-system-aarch64 -M virt (PL011 UART, ramfb display)
-    #   apple-x86_64:  qemu-system-x86_64 PVH boot (COM1 UART, Bochs VBE display)
+if(KERNEL_ARCH MATCHES "^apple-(aarch64|x86_64)$")
     set(BARE_ARCH "${CMAKE_MATCH_1}")
+    message(DEPRECATION
+        "KERNEL_ARCH=${KERNEL_ARCH} is deprecated; use -DKERNEL_ARCH=${BARE_ARCH} "
+        "(the same toolchain is now used on every host)")
+elseif(KERNEL_ARCH MATCHES "^(aarch64|x86_64)$")
+    set(BARE_ARCH "${KERNEL_ARCH}")
+else()
+    message(FATAL_ERROR "Unknown KERNEL_ARCH '${KERNEL_ARCH}'. Valid values: x86_64, aarch64")
+endif()
+message(STATUS "Bare-metal kernel architecture: ${BARE_ARCH}")
 
-    set(LLVM18_BIN "/opt/homebrew/opt/llvm@18/bin"
-        CACHE PATH "LLVM 18 bin directory (Homebrew)")
-    set(BARE_CXX "${LLVM18_BIN}/clang++" CACHE STRING "Bare-metal C++ compiler")
-    set(BARE_CC  "${LLVM18_BIN}/clang"   CACHE STRING "Bare-metal C compiler / assembler")
-    set(BARE_LD  "${LLVM18_BIN}/ld.lld"  CACHE STRING "ELF linker")
-    set(BARE_AR  "${LLVM18_BIN}/llvm-ar" CACHE STRING "Archive tool")
-    set(BARE_LLC "${LLVM18_BIN}/llc"     CACHE STRING "LLVM static compiler")
+# ---- Bare-metal kernels: tools -------------------------------------------------
+# Each tool is a cache variable, so -DBARE_LD=/path/to/ld.lld etc. overrides it.
+# An override may also be a program name on PATH (-DBARE_LD=ld.lld-19); it is
+# replaced by the full path here.
+foreach(var BARE_CC BARE_CXX BARE_LD BARE_AR BARE_LLC)
+    if(${var} AND NOT IS_ABSOLUTE "${${var}}")
+        find_program(_bare_resolved NAMES "${${var}}")
+        if(_bare_resolved)
+            message(STATUS "  ${var}: '${${var}}' resolved to ${_bare_resolved}")
+            set(${var} "${_bare_resolved}" CACHE FILEPATH "" FORCE)
+        endif()
+        unset(_bare_resolved CACHE)
+    endif()
+endforeach()
 
+# llc must read oberonc's IR, so it comes from the LLVM oberonc links against
+# (a newer llc is never picked automatically). An llc found by an earlier
+# configure is looked up again, so it follows oberonc to a new LLVM; one set
+# with -DBARE_LLC= is kept.
+if(DEFINED CACHE{_BARE_LLC_AUTO} AND BARE_LLC STREQUAL _BARE_LLC_AUTO)
+    unset(BARE_LLC CACHE)
+endif()
+if(NOT BARE_LLC)
+    find_program(BARE_LLC NAMES llc
+        HINTS "${LLVM_TOOLS_BINARY_DIR}" NO_DEFAULT_PATH
+        DOC "LLVM static compiler (from oberonc's LLVM)")
+    find_program(BARE_LLC NAMES llc-${LLVM_VERSION_MAJOR}
+        DOC "LLVM static compiler (from oberonc's LLVM)")
+    set(_BARE_LLC_AUTO "${BARE_LLC}" CACHE INTERNAL "BARE_LLC as found automatically")
+endif()
+if(EXISTS "${BARE_LLC}")
+    execute_process(COMMAND "${BARE_LLC}" --version
+        OUTPUT_VARIABLE _bare_llc_version ERROR_QUIET)
+    if(_bare_llc_version MATCHES "LLVM version ([0-9]+)")
+        if(NOT CMAKE_MATCH_1 EQUAL LLVM_VERSION_MAJOR)
+            message(WARNING
+                "BARE_LLC (${BARE_LLC}) is LLVM ${CMAKE_MATCH_1}, but oberonc uses "
+                "LLVM ${LLVM_VERSION_MAJOR}, so it may reject oberonc's IR. Reconfigure "
+                "with -UBARE_LLC to use oberonc's own llc.")
+        endif()
+    endif()
+endif()
+
+# clang, clang++, ld.lld and llvm-ar may come from any LLVM. Search, best
+# first: LLVM18_BIN if set (deprecated), oberonc's LLVM, then the Homebrew
+# and Debian/Ubuntu installs (newest first), then -N suffixed names on PATH.
+# (Debian's llvm-14 has no ld.lld, so on such hosts it comes from a newer LLVM.)
+set(_bare_llvm_versions 22 21 20 19 18 17 16 15 14)
+set(_bare_dirs "")
+# Build trees configured for apple-* before 2026-11 have LLVM18_BIN cached at
+# its old default, which the list below searches anyway: only a value the user
+# chose is honoured (and warned about).
+if(LLVM18_BIN AND NOT LLVM18_BIN STREQUAL "/opt/homebrew/opt/llvm@18/bin")
+    message(DEPRECATION "LLVM18_BIN is deprecated; the kernel tools are found "
+        "automatically, or set BARE_CC/BARE_CXX/BARE_LD/BARE_AR/BARE_LLC")
+    list(APPEND _bare_dirs "${LLVM18_BIN}")
+endif()
+list(APPEND _bare_dirs "${LLVM_TOOLS_BINARY_DIR}")
+foreach(v IN LISTS _bare_llvm_versions)
+    list(APPEND _bare_dirs
+        "/opt/homebrew/opt/llvm@${v}/bin" "/usr/local/opt/llvm@${v}/bin"
+        "/usr/lib/llvm-${v}/bin")
+endforeach()
+list(APPEND _bare_dirs "/opt/homebrew/opt/llvm/bin" "/usr/local/opt/llvm/bin")
+
+foreach(spec
+        "BARE_CC:clang:Bare-metal C compiler / assembler"
+        "BARE_CXX:clang++:Bare-metal C++ compiler"
+        "BARE_LD:ld.lld:ELF linker"
+        "BARE_AR:llvm-ar:Archive tool")
+    string(REPLACE ":" ";" spec "${spec}")
+    list(GET spec 0 var)
+    list(GET spec 1 tool)
+    list(GET spec 2 doc)
+    find_program(${var} NAMES ${tool} HINTS ${_bare_dirs} NO_DEFAULT_PATH DOC "${doc}")
+    set(_suffixed "")
+    foreach(v IN LISTS _bare_llvm_versions)
+        list(APPEND _suffixed ${tool}-${v})
+    endforeach()
+    find_program(${var} NAMES ${_suffixed} ${tool} NAMES_PER_DIR DOC "${doc}")
+endforeach()
+
+find_package(Python3 COMPONENTS Interpreter)   # tools/mkpodisk.py
+
+set(_bare_missing "")
+foreach(var BARE_CC BARE_CXX BARE_LD BARE_AR BARE_LLC)
+    if(NOT EXISTS "${${var}}")
+        list(APPEND _bare_missing "${var} = '${${var}}' (set -D${var}=<path>)")
+    else()
+        message(STATUS "  ${var}: ${${var}}")
+    endif()
+endforeach()
+if(NOT Python3_Interpreter_FOUND)
+    list(APPEND _bare_missing "Python 3 (for tools/mkpodisk.py)")
+endif()
+
+# build_kernel.sh reads these to report why the kernel targets are missing.
+list(JOIN _bare_missing "; " _bare_missing_line)
+set(BARE_MISSING "${_bare_missing_line}" CACHE INTERNAL "Missing kernel tools")
+if(_bare_missing)
+    set(BARE_KERNEL_TARGETS OFF CACHE INTERNAL "Kernel targets are configured")
+    list(JOIN _bare_missing "\n  " _bare_missing_str)
+    message(WARNING
+        "Bare-metal kernel targets and boot smoke tests are disabled; missing:\n"
+        "  ${_bare_missing_str}\n"
+        "The compiler and unit tests are not affected.")
+else()
+    set(BARE_KERNEL_TARGETS ON CACHE INTERNAL "Kernel targets are configured")
     if(BARE_ARCH STREQUAL "aarch64")
         set(BARE_TRIPLE    "aarch64-none-elf")
         set(BARE_LLC_MARCH "aarch64")
@@ -281,14 +297,15 @@ elseif(KERNEL_ARCH MATCHES "^apple-(aarch64|x86_64)$")
     set(BARE_PLATFORM "${CMAKE_SOURCE_DIR}/runtime/platform/${BARE_ARCH}")
     set(BARE_BOOT     "${CMAKE_SOURCE_DIR}/runtime/boot/${BARE_ARCH}")
 
-    # -nostdinc++ prevents Homebrew clang from picking up macOS SDK libc++
-    # headers (which require OS thread APIs) when targeting bare-metal ELF.
-    # -DOBERON_BUILD_ON_APPLE switches compat_stdint.hpp to C-style headers.
+    # -nostdinc++ keeps the host's C++ library headers (macOS SDK libc++,
+    # which needs OS thread APIs; or Linux libstdc++) out of the bare-metal
+    # build. -DOBERON_BARE_C_HEADERS makes compat_stdint.hpp use clang's own
+    # freestanding <stdint.h>/<stddef.h> instead.
     set(BARE_CXXFLAGS
         --target=${BARE_TRIPLE}
         -std=c++20 -ffreestanding -nostdinc++ -O2 ${BARE_ARCH_FLAGS}
         -Wall -Wextra -Wpedantic
-        -DOBERON_BUILD_ON_APPLE
+        -DOBERON_BARE_C_HEADERS
         -I${CMAKE_SOURCE_DIR}/runtime)
     # Rewritten only when the target triple changes, so switching KERNEL_ARCH
     # in an existing build tree rebuilds every object instead of reusing the
@@ -323,7 +340,6 @@ elseif(KERNEL_ARCH MATCHES "^apple-(aarch64|x86_64)$")
     # Project Oberon file-system image for the RAM disk (po_devices.cpp).
     # Archive members are only linked when referenced, so the Hello-World
     # kernel does not pull in the disk image.
-    find_package(Python3 REQUIRED COMPONENTS Interpreter)
     set(PO_DISK_IMAGE "${CMAKE_BINARY_DIR}/po_disk.img")
     add_custom_command(
         OUTPUT ${PO_DISK_IMAGE}
@@ -397,8 +413,6 @@ elseif(KERNEL_ARCH MATCHES "^apple-(aarch64|x86_64)$")
             COMMENT "Running ${BARE_ARCH} kernel under QEMU"
             USES_TERMINAL)
         message(STATUS "QEMU found: run_kernel target available")
-    else()
-        message(STATUS "QEMU not found: install ${QEMU_NAME} to use run_kernel")
     endif()
 
     # ---- Project Oberon: all 14 modules → bootable kernel ------------------
@@ -508,8 +522,9 @@ elseif(KERNEL_ARCH MATCHES "^apple-(aarch64|x86_64)$")
             DEPENDS project_oberon_kernel
             COMMENT "Updating tests/smoke/po_desktop.png from the ${BARE_ARCH} desktop"
             VERBATIM)
+    else()
+        message(WARNING "${QEMU_NAME} not found: the run_* targets and boot smoke "
+            "tests are disabled (set -DQEMU_BIN_${BARE_ARCH}=<path>)")
     endif()
-else()
-    message(FATAL_ERROR
-        "Unknown KERNEL_ARCH '${KERNEL_ARCH}'. Valid values: x86_64, aarch64, apple-aarch64, apple-x86_64")
 endif()
+
