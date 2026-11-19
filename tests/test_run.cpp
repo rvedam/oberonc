@@ -54,16 +54,15 @@ namespace {
 // way to create a unique directory, and no RAII owner for one. Replace this
 // class with the standard facility if a WG21 proposal for one is adopted.
 class TempDir {
-public:
+  public:
     explicit TempDir(const std::string& prefix) {
-        std::string tmpl = (std::filesystem::temp_directory_path() /
-                            (prefix + "XXXXXX")).string();
+        std::string tmpl = (std::filesystem::temp_directory_path() / (prefix + "XXXXXX")).string();
         if (::mkdtemp(tmpl.data()) == nullptr)
             throw std::runtime_error("mkdtemp failed for " + tmpl);
         path_ = tmpl;
     }
     ~TempDir() {
-        std::error_code ec;                       // never throw from a destructor
+        std::error_code ec; // never throw from a destructor
         std::filesystem::remove_all(path_, ec);
     }
     TempDir(const TempDir&) = delete;
@@ -71,9 +70,11 @@ public:
     TempDir(TempDir&&) = delete;
     TempDir& operator=(TempDir&&) = delete;
 
-    const std::filesystem::path& path() const { return path_; }
+    const std::filesystem::path& path() const {
+        return path_;
+    }
 
-private:
+  private:
     std::filesystem::path path_;
 };
 
@@ -89,10 +90,10 @@ const std::filesystem::path& scratchDir() {
 // or "COMPILE ERROR: …".
 std::string run(const std::string& src, bool int32, const std::string& input = "") {
     static int counter = 0;
-    std::string stem = (scratchDir() / ("prog" + std::to_string(counter++) +
-                                        (int32 ? "_32" : "_64"))).string();
+    std::string stem =
+        (scratchDir() / ("prog" + std::to_string(counter++) + (int32 ? "_32" : "_64"))).string();
     try {
-        Lexer  lex(src, "<test>");
+        Lexer lex(src, "<test>");
         Parser parser(lex);
         Module mod = parser.parseModule();
         CodeGen cg(mod.name);
@@ -104,16 +105,20 @@ std::string run(const std::string& src, bool int32, const std::string& input = "
         return std::string("COMPILE ERROR: ") + e.what();
     }
     std::string link = "cc \"" + stem + ".o\" \"" OBERON_RUNTIME_LIB "\" -o \"" + stem + "\"";
-    if (std::system(link.c_str()) != 0) return "LINK ERROR";
+    if (std::system(link.c_str()) != 0)
+        return "LINK ERROR";
 
     std::string out;
     std::ofstream(stem + ".in") << input;
     FILE* p = popen(("\"" + stem + "\" < \"" + stem + ".in\"").c_str(), "r");
-    if (!p) return "RUN ERROR";
+    if (!p)
+        return "RUN ERROR";
     std::array<char, 256> buf{};
-    while (size_t n = fread(buf.data(), 1, buf.size(), p)) out.append(buf.data(), n);
+    while (size_t n = fread(buf.data(), 1, buf.size(), p))
+        out.append(buf.data(), n);
     int rc = pclose(p);
-    if (rc != 0) out += "[exit " + std::to_string(rc) + "]";
+    if (rc != 0)
+        out += "[exit " + std::to_string(rc) + "]";
     return out;
 }
 
@@ -279,7 +284,8 @@ END T.)";
         CHECK(run(src, w) == "6 5\n");
 }
 
-TEST_CASE("Run: a type-guarded VAR record actual keeps its address and dynamic type", "[run][rtti]") {
+TEST_CASE("Run: a type-guarded VAR record actual keeps its address and dynamic type",
+          "[run][rtti]") {
     const char* src = R"(MODULE T; IMPORT Out;
 TYPE Msg = RECORD END;
   AMsg = RECORD (Msg) a: INTEGER END;
@@ -364,7 +370,7 @@ END T.)";
     // Record sizes include the target's alignment padding (NEW allocates
     // SIZE bytes, so they must match the layout the code is emitted with).
     CHECK(run(src, false) == "1 8 16 16 4607182418800017408 4 3\n");
-    CHECK(run(src, true)  == "1 4  8  8          1065353216 4 3\n");
+    CHECK(run(src, true) == "1 4  8  8          1065353216 4 3\n");
 }
 
 TEST_CASE("Run: REPEAT runs its body at least once; WHILE with ELSIF", "[run]") {
