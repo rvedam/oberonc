@@ -38,6 +38,7 @@ add_compile_options(-Wno-unused-parameter)
 set(LIB_SOURCES
     src/lexer.cpp
     src/parser.cpp
+    src/link.cpp
 )
 add_library(oberonc_lib STATIC ${LIB_SOURCES})
 target_include_directories(oberonc_lib PUBLIC src)

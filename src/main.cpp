@@ -1,6 +1,7 @@
 #include "lexer.hpp"
 #include "parser.hpp"
 #include "codegen.hpp"
+#include "link.hpp"
 
 #include <array>
 #include <fstream>
@@ -28,16 +29,12 @@ static std::string stemPath(std::string_view input) {
     return (p.parent_path() / p.stem()).string();
 }
 
-// Invoke system linker: cc <objFiles...> <runtimeLib> -o <exeOut>
+// Invoke the system linker (see linkCommand in link.hpp)
 static void link(const std::vector<std::string>& objFiles, const std::string& exeOut) {
 #ifndef OBERON_RUNTIME_LIB
 #error "OBERON_RUNTIME_LIB must be defined by CMake"
 #endif
-    std::string cmd = "cc";
-    for (auto& f : objFiles)
-        cmd += " \"" + f + "\"";
-    cmd += " \"" OBERON_RUNTIME_LIB "\" -o \"" + exeOut + "\"";
-    int rc = std::system(cmd.c_str());
+    int rc = std::system(linkCommand(objFiles, OBERON_RUNTIME_LIB, exeOut).c_str());
     if (rc != 0)
         throw std::runtime_error("linker invocation failed (exit " + std::to_string(rc) + ")");
 }

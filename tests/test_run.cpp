@@ -23,6 +23,7 @@
 #include "lexer.hpp"
 #include "parser.hpp"
 #include "codegen.hpp"
+#include "link.hpp"
 
 #include <array>
 #include <cstdio>
@@ -104,8 +105,9 @@ std::string run(const std::string& src, bool int32, const std::string& input = "
     } catch (const std::runtime_error& e) {
         return std::string("COMPILE ERROR: ") + e.what();
     }
-    std::string link = "cc \"" + stem + ".o\" \"" OBERON_RUNTIME_LIB "\" -o \"" + stem + "\"";
-    if (std::system(link.c_str()) != 0)
+    // Link exactly as the oberonc driver does.
+    const std::array objs{stem + ".o"};
+    if (std::system(linkCommand(objs, OBERON_RUNTIME_LIB, stem).c_str()) != 0)
         return "LINK ERROR";
 
     std::string out;
