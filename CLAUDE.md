@@ -5,9 +5,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 ## Commands
 
 ```bash
-# Configure (first time or after CMakeLists.txt changes)
-# On Apple Silicon use apple-aarch64; on Linux x86-64 use x86_64
-cmake -B build -DCMAKE_BUILD_TYPE=Debug -DKERNEL_ARCH=apple-aarch64
+# Configure (first time or after CMakeLists.txt changes). KERNEL_ARCH
+# (x86_64 or aarch64) defaults to the host processor; the same on Linux and macOS
+cmake -B build -DCMAKE_BUILD_TYPE=Debug
 
 # Build everything (compiler + tests)
 cmake --build build -j$(nproc)
@@ -81,40 +81,32 @@ Boot sequence in both architectures: `_start` → `hal_init()` → `oberon_main(
 
 ### CMake targets
 
-Select the target architecture at configure time with `-DKERNEL_ARCH=` (default: `x86_64`).
-On macOS use `apple-aarch64` or `apple-x86_64` (Homebrew LLVM 18 cross-toolchain), one build tree per architecture:
+Select the kernel architecture at configure time with `-DKERNEL_ARCH=x86_64|aarch64`. On the first configure it defaults to the host processor (`aarch64` on Apple Silicon). Use one build tree per architecture. The same commands work on Linux and macOS:
 
 ```bash
-cmake -B build        -DKERNEL_ARCH=apple-aarch64   # → build/project_oberon_aarch64.elf
-cmake -B build_x86_64 -DKERNEL_ARCH=apple-x86_64    # → build_x86_64/project_oberon_x86_64.elf
+cmake -B build         -DKERNEL_ARCH=aarch64   # → build/project_oberon_aarch64.elf
+cmake -B build_x86_64  -DKERNEL_ARCH=x86_64    # → build_x86_64/project_oberon_x86_64.elf
+cmake --build build --target kernel                  # Hello World → build/kernel_<arch>.elf
 cmake --build build --target project_oberon_kernel   # full 14-module Project Oberon (--int32)
 cmake --build build --target run_project_oberon      # add -DKERNEL_QEMU_DISPLAY=cocoa for a window
-(cd build && ctest -L smoke --output-on-failure)     # boot smoke tests (builds the kernels first)
+(cd build && ctest --output-on-failure)              # unit tests + boot smoke tests
+(cd build && ctest -L smoke --output-on-failure)     # boot smoke tests only (builds the kernels first)
 (cd build && ctest -LE smoke -j8)                    # unit tests only (skip the QEMU boots)
 ```
 
+`apple-aarch64`/`apple-x86_64` still work as deprecated aliases of `aarch64`/`x86_64`.
+
+**Toolchain.** All kernel code is cross-compiled with `clang --target=<arch>-none-elf`, Oberon IR goes through `llc -mtriple=<arch>-none-elf`, and the ELF is linked with `ld.lld`. CMake finds the tools and prints them at configure time:
+- `llc` comes from the LLVM oberonc links against (`LLVM_TOOLS_BINARY_DIR`, else `llc-<major>`), so it can always read oberonc's IR.
+- `clang`, `clang++`, `ld.lld` and `llvm-ar` come from the first LLVM found: oberonc's own, then Homebrew `llvm@N` and Debian/Ubuntu `/usr/lib/llvm-N` (newest first), then `-N`-suffixed names on `PATH`. Debian's llvm-14 has no `ld.lld`, so on such a host it comes from a newer LLVM.
+- Override any of them with `-DBARE_CC=`, `-DBARE_CXX=`, `-DBARE_LD=`, `-DBARE_AR=` or `-DBARE_LLC=`, and QEMU with `-DQEMU_BIN_<arch>=`. The value can be a full path or a program name on `PATH` (`-DBARE_LD=ld.lld-19`).
+- An automatically found `llc` is looked up again on every configure, so it follows oberonc to a new LLVM. A `-DBARE_LLC=` override is kept, with a warning if its LLVM version differs from oberonc's; `-UBARE_LLC` goes back to automatic.
+
+If a tool, Python 3 or QEMU is missing, configure prints a warning naming it. The kernel targets (or just the `run_*` targets and smoke tests, when only QEMU is missing) are then left out. The compiler and unit tests always build.
+
 Boot smoke tests (`tests/smoke/boot_smoke.py`, CTest label `smoke`) boot each kernel headless under QEMU. The Hello kernel must print "Hello, World!" on serial, and the Project Oberon desktop must match `tests/smoke/po_desktop.png` pixel for pixel. Both architectures render the same image. A CPU exception report, or QEMU exiting (an x86 triple fault), fails the test; the serial log and last screen are saved to `<build>/smoke/`. After an intended change to the desktop, run `cmake --build build --target update_smoke_reference` and review the new PNG before committing it.
 
-Linux hosts:
-
-```bash
-# x86-64 kernel (default)
-cmake -B build -DKERNEL_ARCH=x86_64
-cmake --build build --target kernel
-# Output: build/kernel_x86_64.elf
-
-# AArch64 kernel (requires aarch64-linux-gnu-{gcc,g++,ld})
-cmake -B build -DKERNEL_ARCH=aarch64
-cmake --build build --target kernel
-# Output: build/kernel_aarch64.elf
-
-# Override cross-compiler paths if needed
-cmake -B build -DKERNEL_ARCH=aarch64 \
-      -DAARCH64_CXX=/opt/cross/bin/aarch64-elf-g++ \
-      -DAARCH64_LD=/opt/cross/bin/aarch64-elf-ld
-```
-
-The `kernel` target assembles `tests/Hello.ll` with `llc`/`llc-14`, links the boot stub and the bare runtime library for the selected architecture.
+`build_kernel.sh` compiles arbitrary `.Mod` files into a kernel with the same tools, which it reads from the build tree's `CMakeCache.txt`. It can also build a GRUB ISO for x86_64 on Linux: `./build_kernel.sh --help`.
 
 ### Running with QEMU
 
@@ -139,13 +131,20 @@ qemu-system-aarch64 -M virt -cpu cortex-a57 \
 
 ### Adding a new Oberon module to the kernel
 
-1. Compile the `.Mod` file to LLVM IR: `./build/oberonc MyMod.Mod` → `MyMod.ll`
-2. Assemble to object: `llc-14 --march=x86-64 --filetype=obj MyMod.ll -o MyMod.o` (or `llc --march=aarch64` for AArch64)
-3. Link: replace `hello_x86.o` with `MyMod.o` in the `ld` invocation (or extend `CMakeLists.txt`)
+The quickest way is `./build_kernel.sh [-a aarch64] [-B <build dir>] --elf MyMod.Mod [Dep.Mod ...]`. It does these steps:
+
+1. Compile the `.Mod` file to LLVM IR: `./build/oberonc --emit-llvm MyMod.Mod -o MyMod.ll` (dependency modules with `--init-only`)
+2. Assemble to an object with the build tree's `llc` (`BARE_LLC` in `CMakeCache.txt`): `llc --march=x86-64 -mtriple=x86_64-none-elf --filetype=obj MyMod.ll -o MyMod.o` (or `--march=aarch64 -mtriple=aarch64-none-elf`)
+3. Link with `ld.lld` (`BARE_LD`): `ld.lld -T runtime/boot/<arch>/kernel.ld build/boot.o MyMod.o build/liboberon_runtime_bare.a -o MyMod.elf` (`cmake --build build --target kernel_runtime` builds `boot.o` and the runtime archive). To make it a permanent target, extend `CMakeLists.txt` instead.
 4. Boot with QEMU as above.
 
  ## Build Quality
     - Always build with warnings-as-errors where feasible: `-Wall -Wextra -Wpedantic`
     - Fix all compiler warnings before considering a change complete
     - For LLVM-dependent code, suppress only warnings that are unavoidable due to LLVM API design (document why with a comment)
+
+ ## Code Style
+    - The only C++ style is the one `clang-format` produces with the repo's `.clang-format` (clang-format 19). Do not hand-format, and do not imitate the layout of older, unformatted code (one-line `if` bodies, aligned declarations).
+    - Run `clang-format -i` on every C++ file you create or edit before asking for review, so the reviewed diff is the committed diff. The pre-commit hook (`.git/hooks/pre-commit`) does the same on commit and must never be bypassed with `--no-verify`.
+    - If touching a file that was never formatted would reformat the whole file, make a separate formatting-only `style:` commit first, verified to change whitespace only and to build and test the same as its parent.
 

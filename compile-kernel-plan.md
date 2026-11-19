@@ -611,8 +611,9 @@ Planned work after the boot smoke tests (504191d), in the order we intend to do 
 | 3 | `Modules.Load` for statically linked modules | 📋 TODO |
 | 4 | Persistent file system / storage layer (see the backlog section above) | 📋 TODO |
 | 5 | Coverage report tool: one command that builds instrumented, runs every test and writes a report (follow-up to 1) | 📋 TODO |
-| 6 | Cross-platform smoke tests: the same `ctest -L smoke` command on Linux and macOS | 📋 TODO |
+| 6 | Cross-platform smoke tests: the same `ctest -L smoke` command on Linux and macOS | ✅ DONE on Linux (2026-11-18); macOS check pending |
 | 7 | Follow-ups from the 2026-11-07 code review of the Bug 9 fix | 📋 TODO |
+| 8 | Build-system follow-ups: the 2026-11-18 code review of item 6 and the CMake best-practices audit | 📋 TODO |
 
 ### 1. Coverage-gap tests — 🚧 IN PROGRESS
 
@@ -661,32 +662,51 @@ Tracked in the "Design a persistent file system / storage layer" backlog section
 - [ ] One command (a script or a CMake target) that configures an instrumented build tree with `-DENABLE_COVERAGE=ON`, runs all unit tests (and optionally the smoke tests), merges the profiles with `llvm-profdata` and writes a report with `llvm-cov` (a text summary per file plus HTML)
 - [ ] Document it in CLAUDE.md
 
-### 6. Cross-platform smoke tests — 📋 TODO (added 2026-11-07)
+### 6. Cross-platform smoke tests — ✅ DONE on Linux (2026-11-18); macOS check pending
 
-Goal: `ctest -L smoke` runs the same way on Linux and macOS.
+Goal: `ctest -L smoke` runs the same way on Linux and macOS. Plan, decisions and verification: `compiler-smoke-tests-plan.md`.
 
-Today the smoke tests are registered only in the `KERNEL_ARCH MATCHES "^apple-(aarch64|x86_64)$"` branch of CMakeLists.txt. The Linux `x86_64`/`aarch64` branches are the legacy gcc/ld + hardcoded `llc-14` path: they build only the Hello `kernel`, so on Linux `ctest -L smoke` finds no tests. The "apple" branch is really a generic clang/lld cross build; its only Mac-specific part is the default `LLVM18_BIN=/opt/homebrew/opt/llvm@18/bin`.
+- [x] One kernel branch in `CMakeLists.txt` for `KERNEL_ARCH=x86_64|aarch64` (default: the host processor); `apple-*` kept as deprecated aliases; the legacy gcc/ld branches removed
+- [x] Tools found automatically: `llc` from oberonc's LLVM, `clang`/`clang++`/`ld.lld`/`llvm-ar` from the first LLVM found; all overridable (`BARE_*`)
+- [x] A configure-time warning names any missing tool; the compiler and unit tests still build
+- [x] `build_kernel.sh` uses the same tools on both hosts (read from `CMakeCache.txt`); the GRUB ISO for x86_64 on Linux is kept
+- [x] `OBERON_BUILD_ON_APPLE` renamed to `OBERON_BARE_C_HEADERS`; CLAUDE.md build docs updated
+- [x] Linux (Debian 13, llc-14 + ld.lld-19): `ctest` passes 132/132 (129 unit + 3 smoke) for both x86_64 and aarch64
+- [ ] macOS: the same `ctest` for both architectures (also re-verifies the Bug 9 fix with LLVM 18)
 
-Workaround verified on Linux (Debian 13, 2026-11-01; all 3 smoke tests pass per arch):
+Also fixed alongside (2026-11-18): `FLOOR` lowers to `floor`/`floorf`, which live in libm on Linux, so any program using `FLOOR` on a run-time value failed to link there: two execution tests in `tests/test_run.cpp`, and the same programs built with `oberonc` itself. The driver and the tests now share one link command (`linkCommand` in `src/link.hpp`), which passes `-lm`.
 
-```bash
-cmake -S . -B <dir> -DKERNEL_ARCH=apple-x86_64 \
-      -DLLVM18_BIN=/usr/lib/llvm-19/bin -DBARE_LD=/usr/bin/ld.lld-19
-cmake --build <dir> && (cd <dir> && ctest -L smoke)
-```
-
-Decisions still open:
-- [ ] Approach:
-  - **A** (recommended): one generic branch, `KERNEL_ARCH=x86_64|aarch64`, `apple-*` kept as deprecated aliases, tools found with `find_program` (override → Homebrew → `/usr/lib/llvm-N/bin` → `-N`-suffixed names), legacy branches dropped.
-  - **B**: minimal. Add tool discovery to the apple branch only; Linux uses the `apple-*` values.
-  - **C**: like A, but keep the legacy branches as `legacy-*`.
-- [ ] Toolchain policy: `llc` from oberonc's own LLVM (`LLVM_TOOLS_BINARY_DIR`) plus any clang/ld.lld found (recommended), or the newest toolchain found.
-- [ ] Print a configure-time message naming missing tools instead of silently registering zero tests.
-- [ ] Update `build_kernel.sh` and the CLAUDE.md build docs.
-- [ ] Write the plan in `compiler-smoke-tests-plan.md`.
+Fixed from the 2026-11-18 code review of this item:
+- [x] An automatically found `BARE_LLC` is looked up again on every configure, so it follows oberonc to a new LLVM. A `-DBARE_LLC=` override is kept, with a warning when its LLVM major version differs from oberonc's.
+- [x] Mac build trees configured for `apple-*` have `LLVM18_BIN` cached at its old default. Only a different, user-chosen value now triggers the deprecation warning.
+- [x] A tool override given as a program name (`-DBARE_LD=ld.lld-19`) is resolved on `PATH`, instead of counting as missing and silently disabling the kernel targets.
+- [x] `build_kernel.sh` stops with the list of missing tools when the build tree has no kernel targets (CMake caches `BARE_KERNEL_TARGETS` and `BARE_MISSING`), instead of a raw "No rule to make target".
+- [x] `build_kernel.sh`'s wrong-architecture error suggests a separate `build_<arch>/` tree instead of re-targeting `build/`.
 
 ### 7. Follow-ups from the 2026-11-07 code review of the Bug 9 fix — 📋 TODO
 
 - [ ] **Type CASE on an imported variable**: `CASE M.v OF Derived: ... END` skips narrowing entirely, because `genCase` looks up a symbol only when `cd.module` is empty. Imported variables are registered as `M_v` (see `genAddr`). Bug predates the fix; needs its own failing test first.
 - [ ] **Share test compile code**: `tryCompileVerify` in `tests/test_codegen.cpp` repeats `tryCompile`'s lex/parse/CodeGen/setModulePaths/generate steps. Factor out a shared helper or add a `verify` flag.
 - [ ] **`ptrPtrTy()` helper**: the `i8**` type is built by hand in `getRuntimeHelper` and again near the `SYSTEM` code in `codegen_gen.cpp`. Add a `ptrPtrTy()` next to `ptrTy()`.
+
+### 8. Build-system follow-ups — 📋 TODO (added 2026-11-18)
+
+From the 2026-11-18 code review of item 6 (the other findings were fixed there):
+- [ ] **One source for the kernel target settings**: `build_kernel.sh` repeats CMake's arch → `llc --march`/`-mtriple`/linker-script mapping. Cache `BARE_TRIPLE` and the `llc` flags in CMake and read them in the script.
+- [ ] **clangd for the bare runtime**: removing the legacy host-gcc `oberon_runtime_bare` target also removed `runtime/*.cpp` from `compile_commands.json`, so clangd no longer has their flags. CMake can't easily give one target a second compiler; options are a `compile_commands.json` fragment written at configure time, or an `ExternalProject` for the kernel runtime.
+
+From the 2026-11-18 CMake best-practices audit of `CMakeLists.txt`. Confirmed problems (to be fixed next, in their own commit):
+- [ ] **C1** `-DENABLE_ASAN=ON` breaks the build: only `oberonc` gets `-fsanitize` at link time, so the test executables fail with `undefined reference to __asan_stack_malloc_3`. Make the sanitizer flags `INTERFACE` link options of the libraries, or set them for every target.
+- [ ] **C2** `cmake_minimum_required(VERSION 3.16)` is too low: `file(CONFIGURE)` needs 3.18 and `cmake -E rm` needs 3.17. Raise it to 3.18 (or to 3.24 with C11).
+- [ ] **C3** Warning flags are set globally with `add_compile_options`, and the global `-Wno-unused-parameter` (with a comment about something else) hides real warnings in our own code. Put `-Wall -Wextra -Wpedantic` on our targets and include the LLVM headers as `SYSTEM`, so their warnings are suppressed at the source.
+- [ ] **C4** `ASM` in `project()` is unused since the legacy kernel branches were removed: the bare runtime and boot stub are built with `BARE_CC` custom commands.
+
+Best-practice gaps (backlog):
+- [ ] **C5** Add `VERBATIM` to the custom commands that lack it, so arguments are quoted the same way on every generator.
+- [ ] **C6** The `kernel` and `project_oberon_kernel` custom targets relink on every build. Link in an `add_custom_command(OUTPUT <elf>)` and make the targets depend on its output.
+- [ ] **C7** `tests/Hello.ll` is generated into the source tree. Generate it in the build tree.
+- [ ] **C8** Set `CMAKE_CXX_EXTENSIONS OFF`; the build uses `-std=gnu++20` today.
+- [ ] **C9** Honour `BUILD_TESTING` (from `include(CTest)`): skip Catch2 and the test executables when it is `OFF`.
+- [ ] **C10** `file(GLOB)` without `CONFIGURE_DEPENDS` misses new files until the next manual reconfigure.
+- [ ] **C11** Fetch Catch2 with `FIND_PACKAGE_ARGS` (CMake 3.24), so an installed Catch2 is used and configure works offline.
+- [ ] Minor: `run_kernel` hardcodes `-display none` (use `KERNEL_QEMU_DISPLAY` as `run_project_oberon` does); the `_bare_llvm_versions` list (22 … 14) needs updating as LLVM releases; consider a `CMakePresets.json` for the Debug, ASAN and per-architecture trees.
