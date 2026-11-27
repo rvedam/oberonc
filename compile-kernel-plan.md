@@ -614,6 +614,7 @@ Planned work after the boot smoke tests (504191d), in the order we intend to do 
 | 6 | Cross-platform smoke tests: the same `ctest -L smoke` command on Linux and macOS | ✅ DONE on Linux (2026-11-18); macOS check pending |
 | 7 | Follow-ups from the 2026-11-07 code review of the Bug 9 fix | 📋 TODO |
 | 8 | Build-system follow-ups: the 2026-11-18 code review of item 6 and the CMake best-practices audit | 📋 TODO |
+| 9 | Version the clang-format pre-commit hook so it works the same on Linux and macOS; format the whole repo once | 📋 TODO |
 
 ### 1. Coverage-gap tests — 🚧 IN PROGRESS
 
@@ -695,11 +696,11 @@ From the 2026-11-18 code review of item 6 (the other findings were fixed there):
 - [ ] **One source for the kernel target settings**: `build_kernel.sh` repeats CMake's arch → `llc --march`/`-mtriple`/linker-script mapping. Cache `BARE_TRIPLE` and the `llc` flags in CMake and read them in the script.
 - [ ] **clangd for the bare runtime**: removing the legacy host-gcc `oberon_runtime_bare` target also removed `runtime/*.cpp` from `compile_commands.json`, so clangd no longer has their flags. CMake can't easily give one target a second compiler; options are a `compile_commands.json` fragment written at configure time, or an `ExternalProject` for the kernel runtime.
 
-From the 2026-11-18 CMake best-practices audit of `CMakeLists.txt`. Confirmed problems (to be fixed next, in their own commit):
-- [ ] **C1** `-DENABLE_ASAN=ON` breaks the build: only `oberonc` gets `-fsanitize` at link time, so the test executables fail with `undefined reference to __asan_stack_malloc_3`. Make the sanitizer flags `INTERFACE` link options of the libraries, or set them for every target.
-- [ ] **C2** `cmake_minimum_required(VERSION 3.16)` is too low: `file(CONFIGURE)` needs 3.18 and `cmake -E rm` needs 3.17. Raise it to 3.18 (or to 3.24 with C11).
-- [ ] **C3** Warning flags are set globally with `add_compile_options`, and the global `-Wno-unused-parameter` (with a comment about something else) hides real warnings in our own code. Put `-Wall -Wextra -Wpedantic` on our targets and include the LLVM headers as `SYSTEM`, so their warnings are suppressed at the source.
-- [ ] **C4** `ASM` in `project()` is unused since the legacy kernel branches were removed: the bare runtime and boot stub are built with `BARE_CC` custom commands.
+From the 2026-11-18 CMake best-practices audit of `CMakeLists.txt`. Confirmed problems (fixed 2026-11-18):
+- [x] **C1** `-DENABLE_ASAN=ON` broke the build: only `oberonc` got `-fsanitize` at link time, so the test executables failed with undefined `__asan_*`/`__ubsan_*` references. The sanitizer compile and link options are now `PUBLIC` on `oberonc_lib`, so the compiler and both test executables get them; the hosted runtime stays uninstrumented, since Oberon programs link it with a plain `cc`. Both suites pass under ASan+UBSan with no reports.
+- [x] **C2** `cmake_minimum_required(VERSION 3.16)` was too low: `file(CONFIGURE)` needs 3.18 and `cmake -E rm` needs 3.17. Raised to 3.18 (to 3.24 with C11).
+- [x] **C3** Warning flags were global (`add_compile_options`), and a global `-Wno-unused-parameter` (with a comment about something else) could hide warnings in our own code. `-Wall -Wextra -Wpedantic` now come from an `oberonc_warnings` INTERFACE library linked into our targets only (not Catch2), `-Wno-unused-parameter` is gone, and the LLVM headers are included as `SYSTEM`. A full rebuild has no warnings.
+- [x] **C4** `ASM` in `project()` was unused since the legacy kernel branches were removed (the boot stub and disk image are built with `BARE_CC` custom commands). Removed.
 
 Best-practice gaps (backlog):
 - [ ] **C5** Add `VERBATIM` to the custom commands that lack it, so arguments are quoted the same way on every generator.
@@ -710,3 +711,28 @@ Best-practice gaps (backlog):
 - [ ] **C10** `file(GLOB)` without `CONFIGURE_DEPENDS` misses new files until the next manual reconfigure.
 - [ ] **C11** Fetch Catch2 with `FIND_PACKAGE_ARGS` (CMake 3.24), so an installed Catch2 is used and configure works offline.
 - [ ] Minor: `run_kernel` hardcodes `-display none` (use `KERNEL_QEMU_DISPLAY` as `run_project_oberon` does); the `_bare_llvm_versions` list (22 … 14) needs updating as LLVM releases; consider a `CMakePresets.json` for the Debug, ASAN and per-architecture trees.
+
+From the 2026-11-26 code review of C1–C4. Fixed in the same commit:
+- [x] **LLVM_DEFINITIONS** reached only `oberonc_codegen` (PRIVATE, and as one space-separated string), so `main.cpp` and the codegen tests included LLVM's headers without `-D_GNU_SOURCE -D__STDC_*_MACROS`. Now split with `separate_arguments` and `PUBLIC`.
+- [x] **Warnings are errors**: `-Werror` added to `oberonc_warnings` (our targets only, not Catch2), behind a default-ON `OBERONC_WERROR` option. A clean rebuild on Linux (GCC 14) has no warnings; 132/132 ctest.
+
+To check on macOS after pulling (couldn't be tested on Linux):
+- [ ] **First full build with `-Werror` under AppleClang / Homebrew clang.** `-Wno-unused-parameter` is gone, so a warning that only Apple's compiler reports now fails the build. Fix the warning; use `-DOBERONC_WERROR=OFF` only to get past it temporarily.
+- [ ] **ASan false positives**: `cmake -B build_asan -DENABLE_ASAN=ON && cmake --build build_asan && ./build_asan/oberonc_tests && ./build_asan/oberonc_codegen_tests`. The test executables are now ASan-instrumented, and Apple's libc++ annotates `std::string`/`std::vector` under ASan while Homebrew's LLVM libraries are not instrumented, so LLVM code filling our containers may trigger false `container-overflow` reports. If it does, set `ASAN_OPTIONS=detect_container_overflow=0` for the tests on `APPLE` (or define `_LIBCPP_HAS_NO_ASAN` on the sanitized targets).
+- [ ] **LLVM probe only knows llvm@18 and llvm-14** (`CMakeLists.txt`, `if(NOT LLVM_DIR)`): it misses Intel Homebrew (`/usr/local/opt/llvm@N`), the unversioned Homebrew `llvm` keg, and LLVM 15–22 on either host, so configure fails there without `-DLLVM_DIR`. Probe the same prefixes and newest-first list as the bare-tool search (`_bare_llvm_versions`). Pre-existing.
+- [ ] **Smoke tests and the item 6 macOS check** (tracker item 6): `(cd build && ctest --output-on-failure)` on Apple Silicon.
+
+### 9. Versioned, cross-platform pre-commit hook — 📋 TODO (added 2026-11-18)
+
+The clang-format hook (from `9c574bb`) lives in `.git/hooks/pre-commit`, which git never tracks, so it exists only in the Linux clone. The script itself is portable bash, but:
+- A missing `clang-format` passes silently: the call is inside an `a && b` chain, so `set -e` ignores it, and the commit goes through unformatted while the hook prints "clang-format applied". On macOS `clang-format` is usually not on `PATH` (Xcode doesn't ship it; Homebrew `llvm@N` is keg-only).
+- Nothing checks the version, and other clang-format majors can format differently (the style is clang-format 19's).
+- It formats the working-tree file and stages all of it, so unstaged hunks of a partially staged file get committed.
+- `for f in $STAGED` breaks on filenames with spaces.
+
+Plan:
+- [ ] A shell test that runs the hook in a throwaway git repo: it formats a staged file, fails when clang-format is missing, rejects a wrong major version, and refuses a partially staged file. Write it first; the current hook fails it.
+- [ ] Move the hook to `.githooks/pre-commit`, enabled once per clone with `git config core.hooksPath .githooks`; document it in `CLAUDE.md`, and have CMake print a reminder at configure time when it isn't set (CMake doesn't change git config itself).
+- [ ] Find clang-format 19 the same way on both hosts: `$CLANG_FORMAT`, `clang-format-19`, `/opt/homebrew/opt/llvm@19/bin`, `/usr/local/opt/llvm@19/bin`, `/usr/lib/llvm-19/bin`, then `clang-format` only if it reports major 19. Fail the commit with a clear message otherwise.
+- [ ] Refuse partially staged C++ files (stage or stash the rest first); handle filenames safely.
+- [ ] Then a one-time `style:` commit for the 17 C++ files that were never formatted (`runtime/*.cpp`, `runtime/platform/**`, `src/ast.hpp`, `src/codegen.cpp`, `src/lexer.*`, `src/parser.*`, `src/sema.hpp`, `src/token.hpp`, `tests/test_lexer.cpp`, `tests/test_parser.cpp`), verified whitespace-only and with an unchanged build and test result, so the hook only ever touches the lines a change edits.

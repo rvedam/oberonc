@@ -1,11 +1,23 @@
-cmake_minimum_required(VERSION 3.16)
-project(oberonc C CXX ASM)
+# 3.18: file(CONFIGURE) (bare_arch.stamp); 3.17: cmake -E rm.
+cmake_minimum_required(VERSION 3.18)
+# C is needed by LLVM's CMake package. The kernel's assembly is built with
+# BARE_CC custom commands, not CMake's ASM language.
+project(oberonc C CXX)
 
 set(CMAKE_CXX_STANDARD 20)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
 
-add_compile_options(-Wall -Wextra -Wpedantic)
+# Warnings for our own targets only (linked PRIVATE into each), not for
+# third-party code such as Catch2.
+add_library(oberonc_warnings INTERFACE)
+target_compile_options(oberonc_warnings INTERFACE -Wall -Wextra -Wpedantic)
+# Warnings are errors by default (CLAUDE.md, Build Quality). Turn this off to
+# try a compiler that warns about something we have not fixed yet.
+option(OBERONC_WERROR "Treat compiler warnings in our own code as errors" ON)
+if(OBERONC_WERROR)
+    target_compile_options(oberonc_warnings INTERFACE -Werror)
+endif()
 
 # ---- LLVM (18 on Homebrew macOS, 14 on Debian/Ubuntu) ----------------------
 # Probe known install prefixes so the user doesn't have to pass -DLLVM_DIR.
@@ -30,10 +42,6 @@ message(STATUS "LLVM include dir: ${LLVM_INCLUDE_DIRS}")
 llvm_map_components_to_libnames(LLVM_LIBS
     core support irreader passes nativecodegen mc asmprinter)
 
-# LLVM headers use C++14 feature macros; suppress the warning about exceptions
-# being disabled (we keep exceptions enabled in our own code).
-add_compile_options(-Wno-unused-parameter)
-
 # ---- Parser/lexer library (no LLVM dependency) ----------------------------
 set(LIB_SOURCES
     src/lexer.cpp
@@ -42,6 +50,7 @@ set(LIB_SOURCES
 )
 add_library(oberonc_lib STATIC ${LIB_SOURCES})
 target_include_directories(oberonc_lib PUBLIC src)
+target_link_libraries(oberonc_lib PRIVATE oberonc_warnings)
 
 # ---- Code-generator library (depends on LLVM) -----------------------------
 set(CODEGEN_SOURCES
@@ -49,26 +58,37 @@ set(CODEGEN_SOURCES
     src/codegen_gen.cpp
 )
 add_library(oberonc_codegen STATIC ${CODEGEN_SOURCES})
-target_include_directories(oberonc_codegen PUBLIC src ${LLVM_INCLUDE_DIRS})
-target_compile_definitions(oberonc_codegen PRIVATE ${LLVM_DEFINITIONS})
-target_link_libraries(oberonc_codegen PUBLIC oberonc_lib ${LLVM_LIBS})
+target_include_directories(oberonc_codegen PUBLIC src)
+# SYSTEM: LLVM's headers are not ours; their warnings are not reported.
+target_include_directories(oberonc_codegen SYSTEM PUBLIC ${LLVM_INCLUDE_DIRS})
+# LLVM_DEFINITIONS is one space-separated string ("-D_GNU_SOURCE -D..."):
+# split it into a list. PUBLIC, because every file that includes LLVM's
+# headers (codegen.hpp, main.cpp, the codegen tests) needs the same defines.
+separate_arguments(_llvm_definitions NATIVE_COMMAND "${LLVM_DEFINITIONS}")
+target_compile_definitions(oberonc_codegen PUBLIC ${_llvm_definitions})
+target_link_libraries(oberonc_codegen PUBLIC oberonc_lib ${LLVM_LIBS}
+                                      PRIVATE oberonc_warnings)
 
 # ---- Oberon runtime (C++20, extern "C" symbols) ---------------------------
 add_library(oberon_runtime STATIC runtime/oberon_runtime.cpp)
+target_link_libraries(oberon_runtime PRIVATE oberonc_warnings)
 
 # ---- Compiler driver -------------------------------------------------------
 add_executable(oberonc src/main.cpp)
-target_link_libraries(oberonc PRIVATE oberonc_codegen oberon_runtime)
+target_link_libraries(oberonc PRIVATE oberonc_codegen oberon_runtime oberonc_warnings)
 # Pass the runtime library path so the compiler can link user programs
 target_compile_definitions(oberonc PRIVATE
     OBERON_RUNTIME_LIB="$<TARGET_FILE:oberon_runtime>")
 
 # ---- Optional: AddressSanitizer -------------------------------------------
 option(ENABLE_ASAN "Enable AddressSanitizer" OFF)
+# PUBLIC on oberonc_lib, so the compiler, the code generator and both test
+# executables are all compiled and linked with the sanitizers. The hosted
+# runtime (oberon_runtime) stays uninstrumented: Oberon programs, including
+# those the execution tests build, link it with a plain `cc`.
 if(ENABLE_ASAN)
-    target_compile_options(oberonc_lib    PUBLIC -fsanitize=address,undefined)
-    target_compile_options(oberonc_codegen PUBLIC -fsanitize=address,undefined)
-    target_link_options(oberonc           PRIVATE -fsanitize=address,undefined)
+    target_compile_options(oberonc_lib PUBLIC -fsanitize=address,undefined)
+    target_link_options(oberonc_lib    PUBLIC -fsanitize=address,undefined)
 endif()
 
 # ---- Optional: Valgrind memcheck ------------------------------------------
@@ -109,14 +129,15 @@ add_executable(oberonc_tests
     tests/test_lexer.cpp
     tests/test_parser.cpp
 )
-target_link_libraries(oberonc_tests PRIVATE oberonc_lib Catch2::Catch2WithMain)
+target_link_libraries(oberonc_tests PRIVATE oberonc_lib Catch2::Catch2WithMain oberonc_warnings)
 
 # ---- Test executable (codegen — requires LLVM) ----------------------------
 add_executable(oberonc_codegen_tests
     tests/test_codegen.cpp
     tests/test_run.cpp
 )
-target_link_libraries(oberonc_codegen_tests PRIVATE oberonc_codegen Catch2::Catch2WithMain)
+target_link_libraries(oberonc_codegen_tests PRIVATE oberonc_codegen Catch2::Catch2WithMain
+                                                    oberonc_warnings)
 add_dependencies(oberonc_codegen_tests oberon_runtime)
 # Inject the absolute path to the tests/ directory so test fixtures are findable
 # regardless of working directory; the run tests link against the runtime.
