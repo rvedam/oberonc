@@ -91,6 +91,23 @@ if(ENABLE_ASAN)
     target_link_options(oberonc_lib    PUBLIC -fsanitize=address,undefined)
 endif()
 
+# ---- Optional: source-based code coverage (clang) -------------------------
+# Instruments the compiler, the code generator and the test executables
+# (PUBLIC on oberonc_lib), and the runtime host tests. As with ENABLE_ASAN,
+# the hosted runtime (oberon_runtime) stays uninstrumented: Oberon programs
+# link it with a plain `cc`, which would fail on ___llvm_profile_runtime.
+# Each test process writes <build>/coverage/<pid>.profraw; merge them with
+# llvm-profdata and report with llvm-cov (Xcode's, via xcrun, for Apple clang).
+option(ENABLE_COVERAGE "Instrument for source-based code coverage (clang only)" OFF)
+if(ENABLE_COVERAGE)
+    if(NOT CMAKE_CXX_COMPILER_ID MATCHES "Clang")
+        message(FATAL_ERROR "ENABLE_COVERAGE needs clang (found ${CMAKE_CXX_COMPILER_ID})")
+    endif()
+    set(OBERONC_COVERAGE_FLAGS -fprofile-instr-generate -fcoverage-mapping)
+    target_compile_options(oberonc_lib PUBLIC ${OBERONC_COVERAGE_FLAGS})
+    target_link_options(oberonc_lib    PUBLIC ${OBERONC_COVERAGE_FLAGS})
+endif()
+
 # ---- Optional: Valgrind memcheck ------------------------------------------
 option(ENABLE_VALGRIND "Add valgrind_tests target for memcheck" OFF)
 if(ENABLE_VALGRIND)
@@ -169,12 +186,22 @@ if(ENABLE_ASAN)
     target_compile_options(oberonc_runtime_tests PRIVATE -fsanitize=address,undefined)
     target_link_options(oberonc_runtime_tests    PRIVATE -fsanitize=address,undefined)
 endif()
+if(ENABLE_COVERAGE)
+    target_compile_options(oberonc_runtime_tests PRIVATE ${OBERONC_COVERAGE_FLAGS})
+    target_link_options(oberonc_runtime_tests    PRIVATE ${OBERONC_COVERAGE_FLAGS})
+endif()
 
 include(CTest)
 include(Catch)
-catch_discover_tests(oberonc_tests)
-catch_discover_tests(oberonc_codegen_tests)
-catch_discover_tests(oberonc_runtime_tests)
+set(_test_env "")
+if(ENABLE_COVERAGE)
+    # %p: one file per process, since ctest runs each test case separately.
+    set(_test_env PROPERTIES ENVIRONMENT
+        "LLVM_PROFILE_FILE=${CMAKE_CURRENT_BINARY_DIR}/coverage/%p.profraw")
+endif()
+catch_discover_tests(oberonc_tests ${_test_env})
+catch_discover_tests(oberonc_codegen_tests ${_test_env})
+catch_discover_tests(oberonc_runtime_tests ${_test_env})
 
 # ---- Generate Hello.ll from Hello.Mod (needed by all kernel targets) --------
 add_custom_command(
