@@ -3,6 +3,8 @@
 
 #include "../hal.hpp"
 #include "../../compat_stdint.hpp"
+#include "../../drivers/driver.hpp"
+#include "../../input/input.hpp"
 
 static void ramfb_init();
 
@@ -54,6 +56,7 @@ void hal_init() {
 #endif
 
     ramfb_init(); // after the FPU enable: clang may use SIMD registers for copies
+    input_init();
 }
 
 void hal_putc(char c) {
@@ -209,4 +212,14 @@ extern "C" [[noreturn]] void hal_exception(uint64_t kind, uint64_t esr, uint64_t
     hal_put_hex(far);
     hal_puts("\n");
     hal_halt();
+}
+
+// ---------------------------------------------------------------------------
+// Input drivers, in probe order
+// ---------------------------------------------------------------------------
+
+static const InputDriver* const input_drivers[] = {&serial_keyboard_driver};
+
+InputDriverTable board_input_drivers() {
+    return {input_drivers, sizeof input_drivers / sizeof input_drivers[0]};
 }

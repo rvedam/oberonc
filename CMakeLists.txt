@@ -163,12 +163,15 @@ target_compile_definitions(oberonc_codegen_tests PRIVATE
     OBERON_RUNTIME_LIB="$<TARGET_FILE:oberon_runtime>")
 
 # ---- Test executable (runtime host tests — no LLVM) -----------------------
-# The bare-metal runtime's shared devices (po_devices.cpp, framebuffer.cpp),
-# compiled for the host; tests/test_runtime.cpp fakes the rest of the kernel.
+# The bare-metal runtime's board-independent parts (input core, serial
+# keyboard bridge, RAM disk, frame buffer), compiled for the host;
+# tests/test_runtime.cpp fakes the rest of the kernel (HAL, board tables).
 find_package(Python3 COMPONENTS Interpreter)   # tools/mkpodisk.py
 add_executable(oberonc_runtime_tests
     tests/test_runtime.cpp
-    runtime/po_devices.cpp
+    runtime/input/input_core.cpp
+    runtime/drivers/serial_keyboard.cpp
+    runtime/storage/ramdisk.cpp
     runtime/framebuffer.cpp
 )
 target_include_directories(oberonc_runtime_tests PRIVATE runtime)
@@ -411,6 +414,8 @@ else()
     set(BARE_HEADERS
         ${CMAKE_SOURCE_DIR}/runtime/compat_stdint.hpp
         ${CMAKE_SOURCE_DIR}/runtime/platform/hal.hpp
+        ${CMAKE_SOURCE_DIR}/runtime/input/input.hpp
+        ${CMAKE_SOURCE_DIR}/runtime/drivers/driver.hpp
         ${BARE_ARCH_STAMP})
 
     # Runtime library objects: <name>.o from runtime/<path>
@@ -419,7 +424,9 @@ else()
             "oberon_runtime_bare:runtime/oberon_runtime_bare.cpp"
             "hal:runtime/platform/${BARE_ARCH}/hal.cpp"
             "framebuffer:runtime/framebuffer.cpp"
-            "po_devices:runtime/po_devices.cpp")
+            "input_core:runtime/input/input_core.cpp"
+            "serial_keyboard:runtime/drivers/serial_keyboard.cpp"
+            "ramdisk:runtime/storage/ramdisk.cpp")
         string(REPLACE ":" ";" pair "${pair}")
         list(GET pair 0 obj_name)
         list(GET pair 1 src)
@@ -433,7 +440,7 @@ else()
         list(APPEND BARE_RUNTIME_OBJS ${CMAKE_BINARY_DIR}/${obj_name}.o)
     endforeach()
 
-    # Project Oberon file-system image for the RAM disk (po_devices.cpp).
+    # Project Oberon file-system image for the RAM disk (storage/ramdisk.cpp).
     # Archive members are only linked when referenced, so the Hello-World
     # kernel does not pull in the disk image.
     set(PO_DISK_IMAGE "${CMAKE_BINARY_DIR}/po_disk.img")

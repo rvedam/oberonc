@@ -1,18 +1,22 @@
-// Host unit tests for the bare-metal runtime's shared devices:
-// runtime/po_devices.cpp (RAM disk, serial → PS/2 keyboard, mouse word,
-// display-flush throttle), runtime/framebuffer.cpp (1bpp shadow buffer →
-// XRGB) and tools/mkpodisk.py (the RAM disk's file-system image).
+// Host unit tests for the bare-metal runtime's board-independent parts:
+// the input core (runtime/input/: mouse word, pointer events, key FIFO,
+// driver selection, display-flush throttle), the serial keyboard bridge
+// (runtime/drivers/serial_keyboard.cpp), the RAM disk
+// (runtime/storage/ramdisk.cpp), runtime/framebuffer.cpp (1bpp shadow
+// buffer → XRGB) and tools/mkpodisk.py (the RAM disk's file-system image).
 //
 // The runtime files are compiled for the host. This file stands in for the
 // rest of the kernel: the HAL functions they call (serial input, clock,
-// display flush, debug output) and the po_disk_image symbols that
-// po_disk_image.S defines in a real kernel.
+// display flush, debug output), the board's input-driver table, and the
+// po_disk_image symbols that po_disk_image.S defines in a real kernel.
 //
 // The devices keep their state in statics, and Catch2 may run several test
-// cases in one process, so every test leaves the devices idle: keyboard FIFO
-// drained, serial input consumed, clock only moving forward.
+// cases in one process. Input tests start from input_init() (FreshInput);
+// every test leaves serial input consumed and the clock only moves forward.
 
 #include <catch2/catch_test_macros.hpp>
+#include "drivers/driver.hpp"
+#include "input/input.hpp"
 #include "platform/hal.hpp"
 
 #include <algorithm>
@@ -72,7 +76,33 @@ void hal_display_flush() {
 }
 }
 
-// po_devices.cpp addresses the disk as [po_disk_image, po_disk_image_end).
+// The board's input drivers: the serial keyboard unless a test sets others.
+namespace {
+std::vector<const InputDriver*> boardDrivers{&serial_keyboard_driver};
+} // namespace
+
+InputDriverTable board_input_drivers() {
+    return {boardDrivers.data(), static_cast<unsigned>(boardDrivers.size())};
+}
+
+namespace {
+// Starts an input test: the given drivers (default: the serial keyboard),
+// then input_init(), as hal_init does at boot.
+struct FreshInput {
+    explicit FreshInput(std::vector<const InputDriver*> drivers = {&serial_keyboard_driver}) {
+        boardDrivers = std::move(drivers);
+        input_init();
+    }
+    ~FreshInput() {
+        boardDrivers = {&serial_keyboard_driver};
+        input_init();
+    }
+    FreshInput(const FreshInput&) = delete;
+    FreshInput& operator=(const FreshInput&) = delete;
+};
+} // namespace
+
+// ramdisk.cpp addresses the disk as [po_disk_image, po_disk_image_end).
 // Two separate C++ arrays are not guaranteed to be adjacent, so define both
 // labels around one block, as po_disk_image.S does.
 #define RT_STR2(x) #x
@@ -214,6 +244,7 @@ std::array<uint8_t, SECTOR> readSector(int64_t sec) {
 
 TEST_CASE("Runtime: typed characters reach Oberon through Input.Mod's table",
           "[runtime][keyboard]") {
+    FreshInput fresh;
     InputDecoder in;
     std::string typed, expected;
     for (int c = 0x20; c <= 0x7E; ++c)
@@ -239,6 +270,7 @@ TEST_CASE("Runtime: typed characters reach Oberon through Input.Mod's table",
 }
 
 TEST_CASE("Runtime: characters without a key produce no scan codes", "[runtime][keyboard]") {
+    FreshInput fresh;
     InputDecoder in;
     type(std::string("\x80\xc3\xff", 3));
     type(std::string(1, '\0'));
@@ -253,6 +285,7 @@ TEST_CASE("Runtime: characters without a key produce no scan codes", "[runtime][
 // ---------------------------------------------------------------------------
 
 TEST_CASE("Runtime: the mouse word rests mid-screen with no keys", "[runtime][mouse]") {
+    FreshInput fresh;
     int64_t w = HAL_Mouse();
     // Decoded as Input.Mouse does.
     CHECK(w % 0x400 == 512);
@@ -262,6 +295,7 @@ TEST_CASE("Runtime: the mouse word rests mid-screen with no keys", "[runtime][mo
 }
 
 TEST_CASE("Runtime: HAL_Mouse refreshes the display at most every 40 ms", "[runtime][mouse]") {
+    FreshInput fresh;
     clockMs += 1000; // well past any earlier flush
     int before = flushes;
     HAL_Mouse();
@@ -273,6 +307,123 @@ TEST_CASE("Runtime: HAL_Mouse refreshes the display at most every 40 ms", "[runt
     clockMs += 1;
     HAL_Mouse();
     CHECK(flushes == before + 2);
+}
+
+// ---------------------------------------------------------------------------
+// Input core: pointer events, key FIFO, driver selection
+// ---------------------------------------------------------------------------
+
+namespace {
+// The mouse word decoded as Input.Mouse does.
+struct MouseState {
+    int64_t x, y, keys;
+};
+MouseState mouse() {
+    int64_t w = HAL_Mouse();
+    return {w % 0x400, (w / 0x1000) % 0x400, (w / 0x1000000) % 8};
+}
+bool operator==(const MouseState& a, const MouseState& b) {
+    return a.x == b.x && a.y == b.y && a.keys == b.keys;
+}
+} // namespace
+
+TEST_CASE("Input: absolute positions scale to the screen, y counted from the bottom",
+          "[runtime][input]") {
+    FreshInput fresh({});
+    input_pointer_abs(0, 0, 32767, 32767); // device top-left
+    CHECK(mouse() == MouseState{0, FB_H - 1, 0});
+    input_pointer_abs(32767, 32767, 32767, 32767); // bottom-right
+    CHECK(mouse() == MouseState{FB_W - 1, 0, 0});
+    input_pointer_abs(16384, 8192, 32767, 32767);
+    CHECK(mouse() ==
+          MouseState{(FB_W - 1) * 16384 / 32767, (FB_H - 1) - (FB_H - 1) * 8192 / 32767, 0});
+    input_pointer_abs(40000, 99999, 32767, 32767); // beyond the range: clamped
+    CHECK(mouse() == MouseState{FB_W - 1, 0, 0});
+    input_pointer_abs(5, 5, 0, 0); // an empty range is ignored
+    CHECK(mouse() == MouseState{FB_W - 1, 0, 0});
+}
+
+TEST_CASE("Input: relative movements add up and stop at the screen edges", "[runtime][input]") {
+    FreshInput fresh({});
+    CHECK(mouse() == MouseState{FB_W / 2, FB_H / 2, 0});
+    input_pointer_rel(10, 20); // right and down
+    CHECK(mouse() == MouseState{FB_W / 2 + 10, FB_H / 2 - 20, 0});
+    input_pointer_rel(-5000, -5000); // far up and left
+    CHECK(mouse() == MouseState{0, FB_H - 1, 0});
+    input_pointer_rel(5000, 5000);
+    CHECK(mouse() == MouseState{FB_W - 1, 0, 0});
+}
+
+TEST_CASE("Input: buttons map to Oberon's ML, MM and MR bits", "[runtime][input]") {
+    FreshInput fresh({});
+    input_pointer_buttons(BTN_LEFT);
+    CHECK(mouse().keys == 4); // ML = bit 2
+    input_pointer_buttons(BTN_MIDDLE);
+    CHECK(mouse().keys == 2); // MM = bit 1
+    input_pointer_buttons(BTN_RIGHT);
+    CHECK(mouse().keys == 1); // MR = bit 0
+    input_pointer_buttons(BTN_LEFT | BTN_MIDDLE | BTN_RIGHT);
+    CHECK(mouse().keys == 7);
+    input_pointer_buttons(0);
+    CHECK(mouse().keys == 0);
+}
+
+TEST_CASE("Input: key sequences are queued whole or not at all", "[runtime][input]") {
+    FreshInput fresh({});
+    const unsigned capacity = input_key_space();
+    CHECK(capacity == 63);
+    CHECK((HAL_Mouse() >> 28 & 1) == 0);
+
+    const uint8_t seq[INPUT_KEY_MAX_SEQUENCE + 1] = {1, 2, 3, 4, 5, 6, 7, 8, 9};
+    CHECK_FALSE(input_key_codes(seq, INPUT_KEY_MAX_SEQUENCE + 1)); // too long
+    CHECK(input_key_space() == capacity);
+
+    unsigned queued = 0;
+    while (input_key_codes(seq, 5))
+        queued += 5;
+    CHECK(queued == capacity / 5 * 5);
+    CHECK(input_key_space() == capacity - queued); // the last, partial fit was refused
+    CHECK((HAL_Mouse() >> 28 & 1) == 1);           // keyboard data ready
+
+    for (unsigned i = 0; i < queued; ++i)
+        CHECK(HAL_Keyboard() == seq[i % 5]);
+    CHECK(HAL_Keyboard() == 0); // empty
+    CHECK((HAL_Mouse() >> 28 & 1) == 0);
+}
+
+namespace {
+// Fake drivers that record how the input core used them.
+struct FakeDriverState {
+    int probes = 0, inits = 0, polls = 0;
+};
+FakeDriverState absent, failing, working;
+
+const InputDriver absentDriver = {"absent", [] { return ++absent.probes, false; },
+                                  [] { return ++absent.inits, true; }, [] { ++absent.polls; }};
+const InputDriver failingDriver = {"failing", [] { return ++failing.probes, true; },
+                                   [] { return ++failing.inits, false; }, [] { ++failing.polls; }};
+const InputDriver workingDriver = {"working", [] { return ++working.probes, true; },
+                                   [] { return ++working.inits, true; },
+                                   [] {
+                                       ++working.polls;
+                                       input_pointer_rel(1, 0);
+                                   }};
+} // namespace
+
+TEST_CASE("Input: only drivers that probe and initialise are polled", "[runtime][input]") {
+    absent = failing = working = {};
+    FreshInput fresh({&absentDriver, &failingDriver, &workingDriver});
+    CHECK(absent.probes == 1);
+    CHECK(absent.inits == 0); // not initialised: its hardware is missing
+    CHECK(failing.inits == 1);
+    CHECK(working.inits == 1);
+
+    MouseState m = mouse(); // HAL_Mouse polls once
+    HAL_Keyboard();         // and so does HAL_Keyboard
+    CHECK(absent.polls == 0);
+    CHECK(failing.polls == 0);
+    CHECK(working.polls == 2);
+    CHECK(m.x == FB_W / 2 + 1); // the working driver's event arrived
 }
 
 // ---------------------------------------------------------------------------

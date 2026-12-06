@@ -32,7 +32,7 @@ cmake -B build -DENABLE_ASAN=ON && cmake --build build -j$(nproc)
 # build/coverage/<pid>.profraw (merge with llvm-profdata, report with llvm-cov)
 cmake -B build -DENABLE_COVERAGE=ON && cmake --build build -j$(nproc)
 
-# Host unit tests for the bare-metal runtime devices (po_devices, framebuffer, mkpodisk)
+# Host unit tests for the bare-metal runtime (input core, serial keyboard, RAM disk, framebuffer, mkpodisk)
 ./build/oberonc_runtime_tests
 
 # Tests for the clang-format pre-commit hook
@@ -77,7 +77,9 @@ The `runtime/` directory contains a bare-metal runtime that replaces `liboberon_
 |---|---|
 | `runtime/oberon_runtime_bare.cpp` | Implements `Out_*`, `In_*`, `Oberon_NEW`, `memcpy`/`memset`, `floor` via `hal_*` calls; 16 MiB bump-allocator heap in BSS |
 | `runtime/framebuffer.cpp` | Shared 1bpp Project Oberon shadow frame buffer (`HAL_FramebufferBase`) and `fb_expand_xrgb` (y-flipped, incremental) |
-| `runtime/po_devices.cpp` | Shared Project Oberon devices: RAM-disk sectors, serial→PS/2 keyboard, mouse word, periodic display flush |
+| `runtime/input/input_core.cpp` | Input core: `HAL_Mouse` (RISC5 mouse word, pointer state, periodic display flush) and `HAL_Keyboard` (PS/2 scan-code FIFO), fed by the board's input drivers (`input/input.hpp`; design in `input-drivers-plan.md`) |
+| `runtime/drivers/driver.hpp`, `runtime/drivers/serial_keyboard.cpp` | `InputDriver` interface (probe/init/poll); serial console → PS/2 keyboard bridge, the first driver |
+| `runtime/storage/ramdisk.cpp` | RAM-disk sectors (`HAL_ReadSector`/`HAL_WriteSector`) over the embedded file-system image |
 | `runtime/po_disk_image.S` + `tools/mkpodisk.py` | Builds a Project Oberon file-system image (font + System.Tool) and embeds it in `.data` |
 | `runtime/platform/hal.hpp` | HAL interface: `hal_init()`, `hal_putc()`, `hal_getc()`, `hal_halt()` |
 | `runtime/platform/x86_64/hal.cpp` | x86-64 HAL: VGA text buffer (0xB8000) + COM1 UART (0x3F8, 38400 baud 8N1) |

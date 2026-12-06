@@ -45,7 +45,8 @@ int64_t HAL_HeapOrigin();
 int64_t HAL_MemLimit();
 
 // Devices used by the Project Oberon modules in place of RISC5 I/O registers.
-// HAL_Time is per platform; the rest are shared (runtime/po_devices.cpp).
+// HAL_Time is per platform; HAL_Mouse and HAL_Keyboard come from the input
+// core (runtime/input/), the sector functions from storage/ramdisk.cpp.
 int64_t HAL_Time();                            // milliseconds since boot
 int64_t HAL_Mouse();                           // RISC5 mouse word: x[9:0], y[21:12], keys[26:24],
                                                // bit 28 = keyboard scan code available

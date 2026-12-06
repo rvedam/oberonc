@@ -3,6 +3,8 @@
 
 #include "../hal.hpp"
 #include "../../compat_stdint.hpp"
+#include "../../drivers/driver.hpp"
+#include "../../input/input.hpp"
 
 // ---------------------------------------------------------------------------
 // Port I/O helpers
@@ -254,6 +256,7 @@ void hal_init() {
         while (*msg)
             uart_putc(*msg++);
     }
+    input_init();
 }
 
 void hal_putc(char c) {
@@ -297,4 +300,14 @@ extern "C" [[noreturn]] void hal_exception(uint64_t vector, uint64_t error, uint
     hal_put_hex(cr2);
     hal_puts("\n");
     hal_halt();
+}
+
+// ---------------------------------------------------------------------------
+// Input drivers, in probe order
+// ---------------------------------------------------------------------------
+
+static const InputDriver* const input_drivers[] = {&serial_keyboard_driver};
+
+InputDriverTable board_input_drivers() {
+    return {input_drivers, sizeof input_drivers / sizeof input_drivers[0]};
 }
