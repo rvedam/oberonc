@@ -27,6 +27,16 @@ cmake --build build -j$(nproc)
 
 # Build with AddressSanitizer
 cmake -B build -DENABLE_ASAN=ON && cmake --build build -j$(nproc)
+
+# Build with source-based coverage (clang); each test process writes
+# build/coverage/<pid>.profraw (merge with llvm-profdata, report with llvm-cov)
+cmake -B build -DENABLE_COVERAGE=ON && cmake --build build -j$(nproc)
+
+# Host unit tests for the bare-metal runtime devices (po_devices, framebuffer, mkpodisk)
+./build/oberonc_runtime_tests
+
+# Tests for the clang-format pre-commit hook
+(cd build && ctest -L hooks --output-on-failure)
 ```
 
 Catch2 v3 is fetched automatically by CMake via `FetchContent` on first configure (requires internet access).
@@ -145,6 +155,7 @@ The quickest way is `./build_kernel.sh [-a aarch64] [-B <build dir>] --elf MyMod
 
  ## Code Style
     - The only C++ style is the one `clang-format` produces with the repo's `.clang-format` (clang-format 19). Do not hand-format, and do not imitate the layout of older, unformatted code (one-line `if` bodies, aligned declarations).
-    - Run `clang-format -i` on every C++ file you create or edit before asking for review, so the reviewed diff is the committed diff. The pre-commit hook (`.git/hooks/pre-commit`) does the same on commit and must never be bypassed with `--no-verify`.
+    - Run clang-format 19 (`clang-format -i`) on every C++ file you create or edit before asking for review, so the reviewed diff is the committed diff. On macOS it is `/opt/homebrew/opt/llvm@19/bin/clang-format` (`brew install llvm@19`; the `clang-format` on `PATH` may be another version), on Debian/Ubuntu `clang-format-19`.
+    - The pre-commit hook (`.githooks/pre-commit`, versioned) does the same on commit and must never be bypassed with `--no-verify`. Enable it once per clone with `git config core.hooksPath .githooks`; CMake warns at configure time until it is. It stops the commit if it finds no clang-format 19 (set `CLANG_FORMAT=<path>` to choose one), and refuses staged C++ files that also have unstaged changes. Its tests: `tests/hooks/test_pre_commit.sh` (CTest label `hooks`).
     - If touching a file that was never formatted would reformat the whole file, make a separate formatting-only `style:` commit first, verified to change whitespace only and to build and test the same as its parent.
 

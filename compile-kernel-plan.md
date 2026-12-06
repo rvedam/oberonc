@@ -737,8 +737,8 @@ The clang-format hook (from `9c574bb`) lives in `.git/hooks/pre-commit`, which g
 - `for f in $STAGED` breaks on filenames with spaces.
 
 Plan:
-- [ ] A shell test that runs the hook in a throwaway git repo: it formats a staged file, fails when clang-format is missing, rejects a wrong major version, and refuses a partially staged file. Write it first; the current hook fails it.
-- [ ] Move the hook to `.githooks/pre-commit`, enabled once per clone with `git config core.hooksPath .githooks`; document it in `CLAUDE.md`, and have CMake print a reminder at configure time when it isn't set (CMake doesn't change git config itself).
-- [ ] Find clang-format 19 the same way on both hosts: `$CLANG_FORMAT`, `clang-format-19`, `/opt/homebrew/opt/llvm@19/bin`, `/usr/local/opt/llvm@19/bin`, `/usr/lib/llvm-19/bin`, then `clang-format` only if it reports major 19. Fail the commit with a clear message otherwise.
-- [ ] Refuse partially staged C++ files (stage or stash the rest first); handle filenames safely.
+- [x] A shell test that runs the hook in a throwaway git repo: it formats a staged file, fails when clang-format is missing, rejects a wrong major version, and refuses a partially staged file. Write it first; the current hook fails it. Done as `tests/hooks/test_pre_commit.sh` (CTest label `hooks`, 12 cases with fake clang-format binaries, plus one with a real clang-format 19 when installed); a naive hook like the old one fails 18 checks.
+- [x] Move the hook to `.githooks/pre-commit`, enabled once per clone with `git config core.hooksPath .githooks`; document it in `CLAUDE.md`, and have CMake print a reminder at configure time when it isn't set (CMake doesn't change git config itself).
+- [x] Find clang-format 19 the same way on both hosts: `$CLANG_FORMAT`, `clang-format-19`, `/opt/homebrew/opt/llvm@19/bin`, `/usr/local/opt/llvm@19/bin`, `/usr/lib/llvm-19/bin`, then `clang-format` only if it reports major 19. Fail the commit with a clear message otherwise.
+- [x] Refuse partially staged C++ files (stage or stash the rest first); handle filenames safely.
 - [ ] Then a one-time `style:` commit for the 17 C++ files that were never formatted (`runtime/*.cpp`, `runtime/platform/**`, `src/ast.hpp`, `src/codegen.cpp`, `src/lexer.*`, `src/parser.*`, `src/sema.hpp`, `src/token.hpp`, `tests/test_lexer.cpp`, `tests/test_parser.cpp`), verified whitespace-only and with an unchanged build and test result, so the hook only ever touches the lines a change edits.

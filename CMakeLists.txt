@@ -203,6 +203,30 @@ catch_discover_tests(oberonc_tests ${_test_env})
 catch_discover_tests(oberonc_codegen_tests ${_test_env})
 catch_discover_tests(oberonc_runtime_tests ${_test_env})
 
+# ---- Pre-commit hook (.githooks/pre-commit) ----------------------------------
+# The clang-format hook is versioned in .githooks/; each clone enables it once
+# with `git config core.hooksPath .githooks`. CMake does not change git config
+# itself; it reminds you here while the hook is not enabled.
+find_package(Git QUIET)
+if(GIT_FOUND AND EXISTS "${CMAKE_SOURCE_DIR}/.git")
+    execute_process(
+        COMMAND "${GIT_EXECUTABLE}" config --get core.hooksPath
+        WORKING_DIRECTORY "${CMAKE_SOURCE_DIR}"
+        OUTPUT_VARIABLE _hooks_path
+        OUTPUT_STRIP_TRAILING_WHITESPACE
+        ERROR_QUIET)
+    if(NOT _hooks_path STREQUAL ".githooks")
+        message(WARNING
+            "The clang-format pre-commit hook is not enabled in this clone. Run once:\n"
+            "  git config core.hooksPath .githooks\n"
+            "It needs clang-format 19 (macOS: brew install llvm@19; "
+            "Debian/Ubuntu: apt install clang-format-19).")
+    endif()
+endif()
+add_test(NAME pre_commit_hook
+         COMMAND bash "${CMAKE_SOURCE_DIR}/tests/hooks/test_pre_commit.sh")
+set_tests_properties(pre_commit_hook PROPERTIES LABELS hooks)
+
 # ---- Generate Hello.ll from Hello.Mod (needed by all kernel targets) --------
 add_custom_command(
     OUTPUT ${CMAKE_SOURCE_DIR}/tests/Hello.ll

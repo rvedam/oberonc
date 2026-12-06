@@ -1,0 +1,130 @@
+#!/usr/bin/env bash
+# pre-commit: format the staged C++ files with clang-format 19.
+#
+# Enable once per clone:   git config core.hooksPath .githooks
+#
+# The repository's C++ style is what clang-format 19 produces with the
+# repository's .clang-format; other major versions format differently, so
+# the hook uses only a clang-format that reports major version 19. It looks
+# in this order:
+#   1. $CLANG_FORMAT (a path or a program name; it must be version 19)
+#   2. clang-format-19 on PATH (Debian/Ubuntu: apt install clang-format-19)
+#   3. clang-format in the LLVM 19 install directories (Homebrew llvm@19
+#      on Apple Silicon and Intel Macs, Debian/Ubuntu llvm-19). The
+#      colon-separated $OBERONC_CLANG_FORMAT_DIRS replaces this list.
+#   4. clang-format on PATH, if it is version 19
+# If none is found, the commit fails.
+#
+# A staged C++ file with unstaged changes is refused: formatting it and
+# staging the result would also commit the unstaged changes. Stage the
+# rest (git add) or set it aside (git stash --keep-index) first.
+
+set -euo pipefail
+
+REQUIRED_MAJOR=19
+DEFAULT_DIRS="/opt/homebrew/opt/llvm@19/bin:/usr/local/opt/llvm@19/bin:/usr/lib/llvm-19/bin"
+
+cd "$(git rev-parse --show-toplevel)"
+
+# Staged C++ files (added, copied, modified or renamed; NUL-separated, so
+# any file name works).
+FILES=()
+while IFS= read -r -d '' f; do
+    FILES+=("$f")
+done < <(git diff --cached --name-only -z --diff-filter=ACMR -- \
+    '*.cpp' '*.hpp' '*.cc' '*.h')
+if [ "${#FILES[@]}" -eq 0 ]; then
+    exit 0
+fi
+
+# Major version a clang-format binary reports, or nothing.
+major_of() {
+    "$1" --version 2>/dev/null | sed -n 's/.*clang-format version \([0-9][0-9]*\)\..*/\1/p' |
+        sed -n 1p
+}
+
+CF=""
+TRIED=""
+try() {
+    local c="$1" m
+    m="$(major_of "$c")"
+    TRIED="$TRIED
+    $c: ${m:+version $m}${m:-not runnable}"
+    if [ "$m" = "$REQUIRED_MAJOR" ]; then
+        CF="$c"
+    fi
+}
+
+if [ -n "${CLANG_FORMAT:-}" ]; then
+    # An explicit choice is used or rejected, never silently replaced.
+    if ! c="$(command -v "$CLANG_FORMAT")"; then
+        echo "pre-commit: CLANG_FORMAT='$CLANG_FORMAT' is not a program" >&2
+        exit 1
+    fi
+    try "$c"
+    if [ -z "$CF" ]; then
+        echo "pre-commit: CLANG_FORMAT must be clang-format $REQUIRED_MAJOR:$TRIED" >&2
+        exit 1
+    fi
+else
+    if c="$(command -v "clang-format-$REQUIRED_MAJOR")"; then
+        try "$c"
+    fi
+    if [ -z "$CF" ]; then
+        IFS=: read -r -a dirs <<<"${OBERONC_CLANG_FORMAT_DIRS-$DEFAULT_DIRS}"
+        for d in ${dirs[@]+"${dirs[@]}"}; do
+            if [ -n "$d" ] && [ -x "$d/clang-format" ]; then
+                try "$d/clang-format"
+                if [ -n "$CF" ]; then
+                    break
+                fi
+            fi
+        done
+    fi
+    if [ -z "$CF" ] && c="$(command -v clang-format)"; then
+        try "$c"
+    fi
+fi
+
+if [ -z "$CF" ]; then
+    {
+        echo "pre-commit: clang-format $REQUIRED_MAJOR not found; the commit is stopped."
+        if [ -n "$TRIED" ]; then
+            echo "  Found, but not version $REQUIRED_MAJOR:$TRIED"
+        fi
+        echo "  Install it:"
+        echo "    macOS:         brew install llvm@$REQUIRED_MAJOR"
+        echo "    Debian/Ubuntu: sudo apt install clang-format-$REQUIRED_MAJOR"
+        echo "  or point CLANG_FORMAT at a clang-format $REQUIRED_MAJOR binary."
+    } >&2
+    exit 1
+fi
+
+# Refuse files whose working-tree copy differs from the staged one.
+PARTIAL=()
+for f in "${FILES[@]}"; do
+    if ! git diff --quiet -- "$f"; then
+        PARTIAL+=("$f")
+    fi
+done
+if [ "${#PARTIAL[@]}" -ne 0 ]; then
+    {
+        echo "pre-commit: these staged C++ files also have unstaged changes:"
+        for f in "${PARTIAL[@]}"; do
+            echo "    $f"
+        done
+        echo "  Formatting them would commit the unstaged changes too. Stage them"
+        echo "  (git add) or set them aside (git stash --keep-index), then commit."
+    } >&2
+    exit 1
+fi
+
+# Index and working tree agree for every file, so format the working tree
+# and stage the result. "./" keeps a name starting with "-" from reading as
+# an option.
+ARGS=()
+for f in "${FILES[@]}"; do
+    ARGS+=("./$f")
+done
+"$CF" -i "${ARGS[@]}"
+git add -- "${FILES[@]}"
