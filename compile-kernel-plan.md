@@ -606,36 +606,41 @@ Planned work after the boot smoke tests (504191d), in the order we intend to do 
 
 | # | Task | Status |
 |---|---|---|
-| 1 | Coverage-gap tests (compiler execution tests, runtime host tests, coverage build option) | 🚧 IN PROGRESS |
+| 1 | Coverage-gap tests (compiler execution tests, runtime host tests, coverage build option) | ✅ DONE (2026-12-06) |
 | 2 | Mouse input (virtio-tablet) | 📋 TODO |
 | 3 | `Modules.Load` for statically linked modules | 📋 TODO |
 | 4 | Persistent file system / storage layer (see the backlog section above) | 📋 TODO |
 | 5 | Coverage report tool: one command that builds instrumented, runs every test and writes a report (follow-up to 1) | 📋 TODO |
-| 6 | Cross-platform smoke tests: the same `ctest -L smoke` command on Linux and macOS | ✅ DONE on Linux (2026-11-18); macOS check pending |
+| 6 | Cross-platform smoke tests: the same `ctest -L smoke` command on Linux and macOS | ✅ DONE (Linux 2026-11-18, macOS 2026-12-06) |
 | 7 | Follow-ups from the 2026-11-07 code review of the Bug 9 fix | 📋 TODO |
 | 8 | Build-system follow-ups: the 2026-11-18 code review of item 6 and the CMake best-practices audit | 📋 TODO |
 | 9 | Version the clang-format pre-commit hook so it works the same on Linux and macOS; format the whole repo once | 📋 TODO |
 
-### 1. Coverage-gap tests — 🚧 IN PROGRESS
+### 1. Coverage-gap tests — ✅ DONE (2026-12-06)
 
 Measured 2026-10-17 with `-fprofile-instr-generate` in a scratch tree: the compiler is at about 76% line coverage (parser 91%, `codegen.cpp` 77%, `codegen_gen.cpp` 71%, lexer 57%).
 
-- [ ] Execution tests in `tests/test_run.cpp` (`oberonc_codegen_tests`), in 64-bit mode where `ADR` is involved, since host addresses don't fit in 32 bits:
+- [x] Execution tests in `tests/test_run.cpp` (`oberonc_codegen_tests`), in 64-bit mode where `ADR` is involved, since host addresses don't fit in 32 bits:
   - [x] `SYSTEM.GET`/`PUT`/`ADR`/`BIT`/`COPY`/`VAL` (0–14% covered)
   - [x] `REPEAT` (0%)
   - [x] integer `CASE` (59%)
   - [x] constant expressions / `evalConstInt` (9%)
   - [x] `ORD(pointer)` (the Bug 4 path)
-  - [ ] imported module interfaces / `loadModuleInterface` (53%)
+  - [x] imported module interfaces / `loadModuleInterface` (53%): `run()` takes the sources of imported modules, compiles them `--init-only` and links them in
 Bugs the new tests found (fixed 2026-10-18):
 - `SYSTEM.SIZE`, `NEW` and record copies took type sizes from LLVM's default data layout, because the target layout was only set in `writeObject`. There, `INTEGER` (i64) is 4-byte aligned, so `RECORD c: CHAR; a: INTEGER END` was sized 12 bytes but emitted as 16, and `NEW` under-allocated it. `CodeGen` now creates the target machine and sets the data layout in its constructor.
 - `evalConstInt` folded `DIV`/`MOD` with C++ truncation (`(-7) DIV 2` gave -3, not -4) and divided by zero in the compiler. It now uses floor division, as the generated code does, and reports a constant division by zero.
 
-- [ ] Host unit tests for runtime code that no test reaches today:
-  - [ ] `runtime/po_devices.cpp`: serial → PS/2 key translation
-  - [ ] `runtime/framebuffer.cpp`: `fb_expand_xrgb` (y-flip, incremental update)
-  - [ ] `tools/mkpodisk.py`: directory page and file headers in the image
-- [ ] A `-DENABLE_COVERAGE=ON` CMake option. It must leave the hosted runtime uninstrumented, otherwise linking fails on `___llvm_profile_runtime`.
+- An imported procedure could be called but not used as a value: `f := L.Add` failed with "unknown symbol". `loadModuleInterface` now registers imported procedures as `alias_Name` symbols, as `declareProcs` does for the module's own (2026-12-06).
+
+- [x] Host unit tests (`tests/test_runtime.cpp`, target `oberonc_runtime_tests`) for runtime code that no test reached:
+  - [x] `runtime/po_devices.cpp`: serial → PS/2 key translation, checked by decoding with `Input.Mod`'s own `KTab`; mouse word; 40 ms flush throttle; RAM-disk range checks
+  - [x] `runtime/framebuffer.cpp`: `fb_expand_xrgb` (y-flip, bit order, incremental update)
+  - [x] `tools/mkpodisk.py`: directory page and file headers read back through `sec[]`, and the error cases
+- Bug the new tests found: a NUL from the serial console matched an unused `KTab` slot (0) and was sent as scan code 01H (F9). `translate_char` now ignores NUL.
+- [x] A `-DENABLE_COVERAGE=ON` CMake option (clang only). It leaves the hosted runtime uninstrumented, otherwise linking fails on `___llvm_profile_runtime`; each test process writes `<build>/coverage/<pid>.profraw`.
+
+Measured 2026-12-06 on macOS (Apple clang, `xcrun llvm-profdata`/`llvm-cov`), unit tests only: 84.6% of lines overall; `parser.cpp` 92%, `codegen.cpp` 89%, `codegen_gen.cpp` 81%, `lexer.cpp` 61% (still a gap), `po_devices.cpp` and `framebuffer.cpp` 100%.
 
 ### 2. Mouse input — 📋 TODO
 
@@ -663,7 +668,7 @@ Tracked in the "Design a persistent file system / storage layer" backlog section
 - [ ] One command (a script or a CMake target) that configures an instrumented build tree with `-DENABLE_COVERAGE=ON`, runs all unit tests (and optionally the smoke tests), merges the profiles with `llvm-profdata` and writes a report with `llvm-cov` (a text summary per file plus HTML)
 - [ ] Document it in CLAUDE.md
 
-### 6. Cross-platform smoke tests — ✅ DONE on Linux (2026-11-18); macOS check pending
+### 6. Cross-platform smoke tests — ✅ DONE (Linux 2026-11-18, macOS 2026-12-06)
 
 Goal: `ctest -L smoke` runs the same way on Linux and macOS. Plan, decisions and verification: `compiler-smoke-tests-plan.md`.
 
@@ -673,7 +678,8 @@ Goal: `ctest -L smoke` runs the same way on Linux and macOS. Plan, decisions and
 - [x] `build_kernel.sh` uses the same tools on both hosts (read from `CMakeCache.txt`); the GRUB ISO for x86_64 on Linux is kept
 - [x] `OBERON_BUILD_ON_APPLE` renamed to `OBERON_BARE_C_HEADERS`; CLAUDE.md build docs updated
 - [x] Linux (Debian 13, llc-14 + ld.lld-19): `ctest` passes 132/132 (129 unit + 3 smoke) for both x86_64 and aarch64
-- [ ] macOS: the same `ctest` for both architectures (also re-verifies the Bug 9 fix with LLVM 18)
+- [x] macOS (Apple Silicon, Homebrew LLVM 18, 2026-12-06): fresh build trees; the default configure picks aarch64 from the host; `ctest` passes 142/142 (139 unit + 3 smoke) for both aarch64 and x86_64. The unit tests also pass under `-DENABLE_ASAN=ON` (no sanitizer reports) and `-DENABLE_COVERAGE=ON`. `build_kernel.sh -a <arch>` builds Hello kernels that boot on both.
+- [ ] `build_kernel.sh` still defaults to `-a x86_64`, while CMake now defaults to the host processor, so on Apple Silicon `./build_kernel.sh MyMod.Mod` rejects the default `build/` tree (aarch64). Default the script to the host processor too, or to the build tree's `KERNEL_ARCH`.
 
 Also fixed alongside (2026-11-18): `FLOOR` lowers to `floor`/`floorf`, which live in libm on Linux, so any program using `FLOOR` on a run-time value failed to link there: two execution tests in `tests/test_run.cpp`, and the same programs built with `oberonc` itself. The driver and the tests now share one link command (`linkCommand` in `src/link.hpp`), which passes `-lm`.
 
