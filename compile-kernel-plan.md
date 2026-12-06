@@ -607,7 +607,7 @@ Planned work after the boot smoke tests (504191d), in the order we intend to do 
 | # | Task | Status |
 |---|---|---|
 | 1 | Coverage-gap tests (compiler execution tests, runtime host tests, coverage build option) | ✅ DONE (2026-12-06) |
-| 2 | Mouse input (virtio-tablet) | 📋 TODO |
+| 2 | Mouse input through a swappable input-driver layer (`input-drivers-plan.md`) | 📋 TODO (design agreed 2026-12-06) |
 | 3 | `Modules.Load` for statically linked modules | 📋 TODO |
 | 4 | Persistent file system / storage layer (see the backlog section above) | 📋 TODO |
 | 5 | Coverage report tool: one command that builds instrumented, runs every test and writes a report (follow-up to 1) | 📋 TODO |
@@ -615,6 +615,7 @@ Planned work after the boot smoke tests (504191d), in the order we intend to do 
 | 7 | Follow-ups from the 2026-11-07 code review of the Bug 9 fix | 📋 TODO |
 | 8 | Build-system follow-ups: the 2026-11-18 code review of item 6 and the CMake best-practices audit | 📋 TODO |
 | 9 | Version the clang-format pre-commit hook so it works the same on Linux and macOS; format the whole repo once | ✅ DONE (2026-12-06) |
+| 10 | Raspberry Pi 1 Model B+ port (32-bit ARMv6): ARM32 backend, `rpi1` board, USB HID input — after a stable v1 | 📋 LONG TERM |
 
 ### 1. Coverage-gap tests — ✅ DONE (2026-12-06)
 
@@ -642,14 +643,17 @@ Bugs the new tests found (fixed 2026-10-18):
 
 Measured 2026-12-06 on macOS (Apple clang, `xcrun llvm-profdata`/`llvm-cov`), unit tests only: 84.6% of lines overall; `parser.cpp` 92%, `codegen.cpp` 89%, `codegen_gen.cpp` 81%, `lexer.cpp` 61% (still a gap), `po_devices.cpp` and `framebuffer.cpp` 100%.
 
-### 2. Mouse input — 📋 TODO
+### 2. Mouse input — 📋 TODO (design agreed 2026-12-06)
 
 `HAL_Mouse` in `runtime/po_devices.cpp` always returns x=512, y=384, keys=0, so nothing on the desktop can be clicked.
 
-- [ ] AArch64: virtio-tablet over virtio-mmio on the QEMU `virt` machine
-- [ ] x86_64: virtio-tablet over PCI, or PS/2 aux
-- [ ] Keep the display flush throttle (currently driven from `HAL_Mouse`, every 40 ms)
-- [ ] Extend the smoke tests to cover pointer input
+Architecture, decisions and test plan: `input-drivers-plan.md`. Input goes through a layered driver architecture (input core → driver interface → device-class drivers → transports → platform services), so virtio drivers for QEMU/VMs and bare-metal drivers for real boards (the long-term target is a Raspberry Pi 1 B+, item 10) implement the same interfaces. Keyboard input is designed in from the start; the mouse is implemented first.
+
+- [ ] Phase 1: CPU/board split of the `hal.cpp` files (`KERNEL_BOARD`: `qemu-virt`, `pc`), `map_mmio`, bus/DMA and hardware-description interfaces (static tables), input core split out of `po_devices.cpp`, `InputDriver` interface, serial keyboard bridge as the first driver; no behaviour change
+- [ ] Phase 2: virtio-input over virtio-mmio on aarch64; smoke test with an injected drag
+- [ ] Phase 3: PCI enumeration + virtio-pci on x86_64; the same smoke test
+- [ ] Phase 4 (optional): keyboard through virtio-input, serial bridge as fallback
+- [ ] Keep the display flush throttle (moves into the input core)
 
 ### 3. `Modules.Load` for statically linked modules — 📋 TODO
 
@@ -743,3 +747,13 @@ Plan:
 - [x] Refuse partially staged C++ files (stage or stash the rest first); handle filenames safely.
 - [x] Then a one-time `style:` commit for the 17 C++ files that were never formatted (`runtime/*.cpp`, `runtime/platform/**`, `src/ast.hpp`, `src/codegen.cpp`, `src/lexer.*`, `src/parser.*`, `src/sema.hpp`, `src/token.hpp`, `tests/test_lexer.cpp`, `tests/test_parser.cpp`), verified whitespace-only and with an unchanged build and test result, so the hook only ever touches the lines a change edits.
 - [x] Linux clone: `git config core.hooksPath .githooks`, old `.git/hooks/pre-commit` moved aside, and `ctest -L hooks` passes there with Debian's `clang-format-19` (2026-12-06).
+
+### 10. Raspberry Pi 1 Model B+ port — 📋 LONG TERM (added 2026-12-06)
+
+The first physical target, after a stable v1. The board is a BCM2835 with a 32-bit ARMv6 CPU (ARM1176JZF-S), so it cannot run the aarch64 kernel. `input-drivers-plan.md` fixes the interfaces this port implements, so it adds code without redesigning existing layers. The same interfaces cover the newer models (Pi 2: arm32/ARMv7; Pi 3/4/5: aarch64 boards with DWC2 or xHCI USB, the Pi 4's PCIe host bridge, Pi 5 devices above 4 GiB), each added as a board when wanted:
+
+- [ ] 32-bit ARM backend: oberonc code generation and the bare runtime for `arm32` (ARMv6), `KERNEL_ARCH=arm32`
+- [ ] `platform/arm32`: boot, exception vectors, MMIO barriers (CP15 operations on ARMv6), cache maintenance for DMA
+- [ ] `rpi1` board: UART, mailbox framebuffer, timer, bus-address alias for DMA
+- [ ] USB stack: DWC2 host controller, USB core, hub class (the B+'s LAN9514), HID boot protocol for mouse and keyboard
+- [ ] QEMU tests on `raspi0`/`raspi1ap` (BCM2835 with DWC2; no LAN9514 hub, so the hub path needs the real board)
