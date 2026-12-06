@@ -614,7 +614,7 @@ Planned work after the boot smoke tests (504191d), in the order we intend to do 
 | 6 | Cross-platform smoke tests: the same `ctest -L smoke` command on Linux and macOS | ✅ DONE (Linux 2026-11-18, macOS 2026-12-06) |
 | 7 | Follow-ups from the 2026-11-07 code review of the Bug 9 fix | 📋 TODO |
 | 8 | Build-system follow-ups: the 2026-11-18 code review of item 6 and the CMake best-practices audit | 📋 TODO |
-| 9 | Version the clang-format pre-commit hook so it works the same on Linux and macOS; format the whole repo once | 📋 TODO |
+| 9 | Version the clang-format pre-commit hook so it works the same on Linux and macOS; format the whole repo once | ✅ DONE on macOS (2026-12-06); Linux switch-over pending |
 
 ### 1. Coverage-gap tests — ✅ DONE (2026-12-06)
 
@@ -728,7 +728,7 @@ To check on macOS after pulling (couldn't be tested on Linux):
 - [ ] **LLVM probe only knows llvm@18 and llvm-14** (`CMakeLists.txt`, `if(NOT LLVM_DIR)`): it misses Intel Homebrew (`/usr/local/opt/llvm@N`), the unversioned Homebrew `llvm` keg, and LLVM 15–22 on either host, so configure fails there without `-DLLVM_DIR`. Probe the same prefixes and newest-first list as the bare-tool search (`_bare_llvm_versions`). Pre-existing.
 - [ ] **Smoke tests and the item 6 macOS check** (tracker item 6): `(cd build && ctest --output-on-failure)` on Apple Silicon.
 
-### 9. Versioned, cross-platform pre-commit hook — 📋 TODO (added 2026-11-18)
+### 9. Versioned, cross-platform pre-commit hook — ✅ DONE on macOS (2026-12-06); Linux clone to switch over
 
 The clang-format hook (from `9c574bb`) lives in `.git/hooks/pre-commit`, which git never tracks, so it exists only in the Linux clone. The script itself is portable bash, but:
 - A missing `clang-format` passes silently: the call is inside an `a && b` chain, so `set -e` ignores it, and the commit goes through unformatted while the hook prints "clang-format applied". On macOS `clang-format` is usually not on `PATH` (Xcode doesn't ship it; Homebrew `llvm@N` is keg-only).
@@ -741,4 +741,5 @@ Plan:
 - [x] Move the hook to `.githooks/pre-commit`, enabled once per clone with `git config core.hooksPath .githooks`; document it in `CLAUDE.md`, and have CMake print a reminder at configure time when it isn't set (CMake doesn't change git config itself).
 - [x] Find clang-format 19 the same way on both hosts: `$CLANG_FORMAT`, `clang-format-19`, `/opt/homebrew/opt/llvm@19/bin`, `/usr/local/opt/llvm@19/bin`, `/usr/lib/llvm-19/bin`, then `clang-format` only if it reports major 19. Fail the commit with a clear message otherwise.
 - [x] Refuse partially staged C++ files (stage or stash the rest first); handle filenames safely.
-- [ ] Then a one-time `style:` commit for the 17 C++ files that were never formatted (`runtime/*.cpp`, `runtime/platform/**`, `src/ast.hpp`, `src/codegen.cpp`, `src/lexer.*`, `src/parser.*`, `src/sema.hpp`, `src/token.hpp`, `tests/test_lexer.cpp`, `tests/test_parser.cpp`), verified whitespace-only and with an unchanged build and test result, so the hook only ever touches the lines a change edits.
+- [x] Then a one-time `style:` commit for the 17 C++ files that were never formatted (`runtime/*.cpp`, `runtime/platform/**`, `src/ast.hpp`, `src/codegen.cpp`, `src/lexer.*`, `src/parser.*`, `src/sema.hpp`, `src/token.hpp`, `tests/test_lexer.cpp`, `tests/test_parser.cpp`), verified whitespace-only and with an unchanged build and test result, so the hook only ever touches the lines a change edits.
+- [ ] Linux clone: `git config core.hooksPath .githooks`, delete the old `.git/hooks/pre-commit`, and run `ctest -L hooks` there (Debian's `clang-format-19`).
