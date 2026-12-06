@@ -5,7 +5,9 @@
 #   ./build_kernel.sh [OPTIONS] MAIN.Mod [DEP.Mod ...]
 #
 # Options:
-#   -a, --arch ARCH     Target architecture: x86_64 (default) or aarch64
+#   -a, --arch ARCH     Target architecture: x86_64 or aarch64. Default: the
+#                       architecture of the -B build tree if one is given,
+#                       otherwise the host processor (as CMake's KERNEL_ARCH)
 #   -o, --output FILE   Output file (default: kernel_<arch>.iso / kernel_<arch>.elf)
 #   -B, --build-dir DIR CMake build tree with oberonc + the bare runtime for ARCH
 #                       (default: build/, or build_<arch>/ if build/ is
@@ -41,7 +43,7 @@ set -euo pipefail
 # ---------------------------------------------------------------------------
 # Defaults
 # ---------------------------------------------------------------------------
-ARCH=x86_64
+ARCH=""   # set below: -a, else the -B tree's KERNEL_ARCH, else the host
 OUTPUT=""
 FORCE_ISO=0
 ELF_ONLY=0
@@ -91,14 +93,6 @@ if [[ -z "$MAIN_MOD" ]]; then
 fi
 
 # ---------------------------------------------------------------------------
-# Validate architecture
-# ---------------------------------------------------------------------------
-case "$ARCH" in
-    x86_64|aarch64) ;;
-    *) echo "error: unknown arch '$ARCH' (valid: x86_64, aarch64)"; exit 1 ;;
-esac
-
-# ---------------------------------------------------------------------------
 # Locate tools
 # ---------------------------------------------------------------------------
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
@@ -113,6 +107,28 @@ configured_arch() {
     a="$(cache_get "$1" KERNEL_ARCH)"
     echo "${a#apple-}"
 }
+
+# The host processor, chosen as CMake chooses KERNEL_ARCH's default.
+host_arch() {
+    case "$(uname -m)" in
+        arm64|aarch64) echo aarch64 ;;
+        *)             echo x86_64 ;;
+    esac
+}
+
+# ---------------------------------------------------------------------------
+# Choose and validate the architecture
+# ---------------------------------------------------------------------------
+if [[ -z "$ARCH" && -n "$BUILD_DIR" ]]; then
+    ARCH="$(configured_arch "$BUILD_DIR")"
+fi
+if [[ -z "$ARCH" ]]; then
+    ARCH="$(host_arch)"
+fi
+case "$ARCH" in
+    x86_64|aarch64) ;;
+    *) echo "error: unknown arch '$ARCH' (valid: x86_64, aarch64)"; exit 1 ;;
+esac
 
 BUILD_DIR_GIVEN=1
 if [[ -z "$BUILD_DIR" ]]; then

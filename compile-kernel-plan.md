@@ -679,7 +679,7 @@ Goal: `ctest -L smoke` runs the same way on Linux and macOS. Plan, decisions and
 - [x] `OBERON_BUILD_ON_APPLE` renamed to `OBERON_BARE_C_HEADERS`; CLAUDE.md build docs updated
 - [x] Linux (Debian 13, llc-14 + ld.lld-19): `ctest` passes 132/132 (129 unit + 3 smoke) for both x86_64 and aarch64
 - [x] macOS (Apple Silicon, Homebrew LLVM 18, 2026-12-06): fresh build trees; the default configure picks aarch64 from the host; `ctest` passes 142/142 (139 unit + 3 smoke) for both aarch64 and x86_64. The unit tests also pass under `-DENABLE_ASAN=ON` (no sanitizer reports) and `-DENABLE_COVERAGE=ON`. `build_kernel.sh -a <arch>` builds Hello kernels that boot on both.
-- [ ] `build_kernel.sh` still defaults to `-a x86_64`, while CMake now defaults to the host processor, so on Apple Silicon `./build_kernel.sh MyMod.Mod` rejects the default `build/` tree (aarch64). Default the script to the host processor too, or to the build tree's `KERNEL_ARCH`.
+- [x] `build_kernel.sh` defaulted to `-a x86_64`, while CMake defaults to the host processor, so on Apple Silicon `./build_kernel.sh MyMod.Mod` rejected the default `build/` tree (aarch64). Without `-a` it now uses the `-B` tree's `KERNEL_ARCH`, or else the host processor (2026-12-06).
 
 Also fixed alongside (2026-11-18): `FLOOR` lowers to `floor`/`floorf`, which live in libm on Linux, so any program using `FLOOR` on a run-time value failed to link there: two execution tests in `tests/test_run.cpp`, and the same programs built with `oberonc` itself. The driver and the tests now share one link command (`linkCommand` in `src/link.hpp`), which passes `-lm`.
 
