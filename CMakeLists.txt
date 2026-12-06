@@ -145,10 +145,36 @@ target_compile_definitions(oberonc_codegen_tests PRIVATE
     TEST_MODULE_DIR="${CMAKE_SOURCE_DIR}/tests"
     OBERON_RUNTIME_LIB="$<TARGET_FILE:oberon_runtime>")
 
+# ---- Test executable (runtime host tests — no LLVM) -----------------------
+# The bare-metal runtime's shared devices (po_devices.cpp, framebuffer.cpp),
+# compiled for the host; tests/test_runtime.cpp fakes the rest of the kernel.
+find_package(Python3 COMPONENTS Interpreter)   # tools/mkpodisk.py
+add_executable(oberonc_runtime_tests
+    tests/test_runtime.cpp
+    runtime/po_devices.cpp
+    runtime/framebuffer.cpp
+)
+target_include_directories(oberonc_runtime_tests PRIVATE runtime)
+target_link_libraries(oberonc_runtime_tests PRIVATE Catch2::Catch2WithMain oberonc_warnings)
+target_compile_definitions(oberonc_runtime_tests PRIVATE
+    INPUT_MOD_PATH="${CMAKE_SOURCE_DIR}/project-oberon/Input.Mod"
+    RUNTIME_TEST_DIR="${CMAKE_CURRENT_BINARY_DIR}")
+# Without Python the mkpodisk.py tests are left out.
+if(Python3_Interpreter_FOUND)
+    target_compile_definitions(oberonc_runtime_tests PRIVATE
+        MKPODISK_PYTHON="${Python3_EXECUTABLE}"
+        MKPODISK_SCRIPT="${CMAKE_SOURCE_DIR}/tools/mkpodisk.py")
+endif()
+if(ENABLE_ASAN)
+    target_compile_options(oberonc_runtime_tests PRIVATE -fsanitize=address,undefined)
+    target_link_options(oberonc_runtime_tests    PRIVATE -fsanitize=address,undefined)
+endif()
+
 include(CTest)
 include(Catch)
 catch_discover_tests(oberonc_tests)
 catch_discover_tests(oberonc_codegen_tests)
+catch_discover_tests(oberonc_runtime_tests)
 
 # ---- Generate Hello.ll from Hello.Mod (needed by all kernel targets) --------
 add_custom_command(
@@ -274,8 +300,6 @@ foreach(spec
     endforeach()
     find_program(${var} NAMES ${_suffixed} ${tool} NAMES_PER_DIR DOC "${doc}")
 endforeach()
-
-find_package(Python3 COMPONENTS Interpreter)   # tools/mkpodisk.py
 
 set(_bare_missing "")
 foreach(var BARE_CC BARE_CXX BARE_LD BARE_AR BARE_LLC)

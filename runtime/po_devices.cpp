@@ -106,6 +106,10 @@ static void press(uint8_t modifier, uint8_t code) {
 }
 
 static void translate_char(uint8_t ch) {
+    // NUL has no key. Without this check it would match KTab's unused
+    // slots, which hold 0, and send scan code 01H (F9).
+    if (ch == 0)
+        return;
     if (ch == 0x7F) ch = 0x08;   // terminals send DEL for Backspace
     if (ch == '\n') ch = 0x0D;
     for (int sc = 1; sc < 128; ++sc)
