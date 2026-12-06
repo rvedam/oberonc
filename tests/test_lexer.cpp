@@ -8,7 +8,8 @@ static std::vector<Token> tokenize(std::string_view src) {
     std::vector<Token> toks;
     for (;;) {
         Token t = lex.next();
-        if (t.is(TokenKind::Eof)) break;
+        if (t.is(TokenKind::Eof))
+            break;
         toks.push_back(t);
     }
     return toks;
@@ -24,45 +25,45 @@ static Token single(std::string_view src) {
 // Keywords
 // -----------------------------------------------------------------------
 TEST_CASE("Lexer: keywords are recognised", "[lexer]") {
-    CHECK(single("MODULE").kind  == TokenKind::Module);
-    CHECK(single("BEGIN").kind   == TokenKind::Begin);
-    CHECK(single("END").kind     == TokenKind::End);
+    CHECK(single("MODULE").kind == TokenKind::Module);
+    CHECK(single("BEGIN").kind == TokenKind::Begin);
+    CHECK(single("END").kind == TokenKind::End);
     CHECK(single("PROCEDURE").kind == TokenKind::Procedure);
-    CHECK(single("VAR").kind     == TokenKind::Var);
-    CHECK(single("CONST").kind   == TokenKind::Const);
-    CHECK(single("TYPE").kind    == TokenKind::Type);
-    CHECK(single("IMPORT").kind  == TokenKind::Import);
-    CHECK(single("IF").kind      == TokenKind::If);
-    CHECK(single("THEN").kind    == TokenKind::Then);
-    CHECK(single("ELSE").kind    == TokenKind::Else);
-    CHECK(single("ELSIF").kind   == TokenKind::Elsif);
-    CHECK(single("WHILE").kind   == TokenKind::While);
-    CHECK(single("DO").kind      == TokenKind::Do);
-    CHECK(single("FOR").kind     == TokenKind::For);
-    CHECK(single("TO").kind      == TokenKind::To);
-    CHECK(single("BY").kind      == TokenKind::By);
-    CHECK(single("REPEAT").kind  == TokenKind::Repeat);
-    CHECK(single("UNTIL").kind   == TokenKind::Until);
-    CHECK(single("CASE").kind    == TokenKind::Case);
-    CHECK(single("OF").kind      == TokenKind::Of);
-    CHECK(single("RETURN").kind  == TokenKind::Return);
-    CHECK(single("ARRAY").kind   == TokenKind::Array);
-    CHECK(single("RECORD").kind  == TokenKind::Record);
+    CHECK(single("VAR").kind == TokenKind::Var);
+    CHECK(single("CONST").kind == TokenKind::Const);
+    CHECK(single("TYPE").kind == TokenKind::Type);
+    CHECK(single("IMPORT").kind == TokenKind::Import);
+    CHECK(single("IF").kind == TokenKind::If);
+    CHECK(single("THEN").kind == TokenKind::Then);
+    CHECK(single("ELSE").kind == TokenKind::Else);
+    CHECK(single("ELSIF").kind == TokenKind::Elsif);
+    CHECK(single("WHILE").kind == TokenKind::While);
+    CHECK(single("DO").kind == TokenKind::Do);
+    CHECK(single("FOR").kind == TokenKind::For);
+    CHECK(single("TO").kind == TokenKind::To);
+    CHECK(single("BY").kind == TokenKind::By);
+    CHECK(single("REPEAT").kind == TokenKind::Repeat);
+    CHECK(single("UNTIL").kind == TokenKind::Until);
+    CHECK(single("CASE").kind == TokenKind::Case);
+    CHECK(single("OF").kind == TokenKind::Of);
+    CHECK(single("RETURN").kind == TokenKind::Return);
+    CHECK(single("ARRAY").kind == TokenKind::Array);
+    CHECK(single("RECORD").kind == TokenKind::Record);
     CHECK(single("POINTER").kind == TokenKind::Pointer);
-    CHECK(single("NIL").kind     == TokenKind::Nil);
-    CHECK(single("TRUE").kind    == TokenKind::True);
-    CHECK(single("FALSE").kind   == TokenKind::False);
-    CHECK(single("IN").kind      == TokenKind::In);
-    CHECK(single("IS").kind      == TokenKind::Is);
-    CHECK(single("OR").kind      == TokenKind::Or);
-    CHECK(single("DIV").kind     == TokenKind::Div);
-    CHECK(single("MOD").kind     == TokenKind::Mod);
+    CHECK(single("NIL").kind == TokenKind::Nil);
+    CHECK(single("TRUE").kind == TokenKind::True);
+    CHECK(single("FALSE").kind == TokenKind::False);
+    CHECK(single("IN").kind == TokenKind::In);
+    CHECK(single("IS").kind == TokenKind::Is);
+    CHECK(single("OR").kind == TokenKind::Or);
+    CHECK(single("DIV").kind == TokenKind::Div);
+    CHECK(single("MOD").kind == TokenKind::Mod);
 }
 
 TEST_CASE("Lexer: keywords are case-sensitive (lowercase = ident)", "[lexer]") {
     CHECK(single("module").kind == TokenKind::Ident);
-    CHECK(single("begin").kind  == TokenKind::Ident);
-    CHECK(single("end").kind    == TokenKind::Ident);
+    CHECK(single("begin").kind == TokenKind::Ident);
+    CHECK(single("end").kind == TokenKind::Ident);
 }
 
 // -----------------------------------------------------------------------
@@ -73,9 +74,9 @@ TEST_CASE("Lexer: identifiers", "[lexer]") {
     CHECK(t.kind == TokenKind::Ident);
     CHECK(t.text == "hello");
 
-    CHECK(single("x1").kind     == TokenKind::Ident);
-    CHECK(single("MyVar").kind  == TokenKind::Ident);
-    CHECK(single("A").kind      == TokenKind::Ident);
+    CHECK(single("x1").kind == TokenKind::Ident);
+    CHECK(single("MyVar").kind == TokenKind::Ident);
+    CHECK(single("A").kind == TokenKind::Ident);
 }
 
 // -----------------------------------------------------------------------
@@ -86,7 +87,7 @@ TEST_CASE("Lexer: decimal integer literals", "[lexer]") {
     CHECK(t.kind == TokenKind::Integer);
     CHECK(t.text == "42");
 
-    CHECK(single("0").kind  == TokenKind::Integer);
+    CHECK(single("0").kind == TokenKind::Integer);
     CHECK(single("123").kind == TokenKind::Integer);
 }
 
@@ -95,7 +96,7 @@ TEST_CASE("Lexer: hex integer literals end with H", "[lexer]") {
     CHECK(t.kind == TokenKind::Integer);
     CHECK(t.text == "0FFH");
 
-    CHECK(single("0H").kind  == TokenKind::Integer);
+    CHECK(single("0H").kind == TokenKind::Integer);
     CHECK(single("1AH").text == "1AH");
 }
 
@@ -109,12 +110,12 @@ TEST_CASE("Lexer: character constant (hex with X)", "[lexer]") {
 // Real literals
 // -----------------------------------------------------------------------
 TEST_CASE("Lexer: real literals", "[lexer]") {
-    CHECK(single("3.14").kind  == TokenKind::Real);
-    CHECK(single("0.0").kind   == TokenKind::Real);
+    CHECK(single("3.14").kind == TokenKind::Real);
+    CHECK(single("0.0").kind == TokenKind::Real);
     CHECK(single("1.5E2").kind == TokenKind::Real);
     CHECK(single("2.0E+3").kind == TokenKind::Real);
     CHECK(single("9.9E-1").kind == TokenKind::Real);
-    CHECK(single("3.14").text  == "3.14");
+    CHECK(single("3.14").text == "3.14");
     CHECK(single("1.5E2").text == "1.5E2");
 }
 
@@ -138,26 +139,26 @@ TEST_CASE("Lexer: unterminated string throws", "[lexer]") {
 // Operators and punctuation
 // -----------------------------------------------------------------------
 TEST_CASE("Lexer: single-character operators", "[lexer]") {
-    CHECK(single("+").kind  == TokenKind::Plus);
-    CHECK(single("-").kind  == TokenKind::Minus);
-    CHECK(single("*").kind  == TokenKind::Star);
-    CHECK(single("/").kind  == TokenKind::Slash);
-    CHECK(single("~").kind  == TokenKind::Tilde);
-    CHECK(single("&").kind  == TokenKind::Amp);
-    CHECK(single(",").kind  == TokenKind::Comma);
-    CHECK(single(";").kind  == TokenKind::Semicolon);
-    CHECK(single("|").kind  == TokenKind::Pipe);
-    CHECK(single("(").kind  == TokenKind::LParen);
-    CHECK(single(")").kind  == TokenKind::RParen);
-    CHECK(single("[").kind  == TokenKind::LBracket);
-    CHECK(single("]").kind  == TokenKind::RBracket);
-    CHECK(single("{").kind  == TokenKind::LBrace);
-    CHECK(single("}").kind  == TokenKind::RBrace);
-    CHECK(single("^").kind  == TokenKind::Caret);
-    CHECK(single("=").kind  == TokenKind::Eq);
-    CHECK(single("#").kind  == TokenKind::Hash);
-    CHECK(single("<").kind  == TokenKind::Lt);
-    CHECK(single(">").kind  == TokenKind::Gt);
+    CHECK(single("+").kind == TokenKind::Plus);
+    CHECK(single("-").kind == TokenKind::Minus);
+    CHECK(single("*").kind == TokenKind::Star);
+    CHECK(single("/").kind == TokenKind::Slash);
+    CHECK(single("~").kind == TokenKind::Tilde);
+    CHECK(single("&").kind == TokenKind::Amp);
+    CHECK(single(",").kind == TokenKind::Comma);
+    CHECK(single(";").kind == TokenKind::Semicolon);
+    CHECK(single("|").kind == TokenKind::Pipe);
+    CHECK(single("(").kind == TokenKind::LParen);
+    CHECK(single(")").kind == TokenKind::RParen);
+    CHECK(single("[").kind == TokenKind::LBracket);
+    CHECK(single("]").kind == TokenKind::RBracket);
+    CHECK(single("{").kind == TokenKind::LBrace);
+    CHECK(single("}").kind == TokenKind::RBrace);
+    CHECK(single("^").kind == TokenKind::Caret);
+    CHECK(single("=").kind == TokenKind::Eq);
+    CHECK(single("#").kind == TokenKind::Hash);
+    CHECK(single("<").kind == TokenKind::Lt);
+    CHECK(single(">").kind == TokenKind::Gt);
 }
 
 TEST_CASE("Lexer: multi-character operators", "[lexer]") {
@@ -165,8 +166,8 @@ TEST_CASE("Lexer: multi-character operators", "[lexer]") {
     CHECK(single(">=").kind == TokenKind::Geq);
     CHECK(single(":=").kind == TokenKind::Assign);
     CHECK(single("..").kind == TokenKind::DotDot);
-    CHECK(single(":").kind  == TokenKind::Colon);
-    CHECK(single(".").kind  == TokenKind::Dot);
+    CHECK(single(":").kind == TokenKind::Colon);
+    CHECK(single(".").kind == TokenKind::Dot);
 }
 
 TEST_CASE("Lexer: < and <= are distinct", "[lexer]") {

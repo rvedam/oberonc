@@ -11,12 +11,12 @@ static void ramfb_init();
 // ---------------------------------------------------------------------------
 
 static constexpr uintptr_t UART_BASE = 0x09000000UL;
-static constexpr uint32_t  UART_DR   = 0x000; // data register
-static constexpr uint32_t  UART_FR   = 0x018; // flag register
-static constexpr uint32_t  UART_IBRD = 0x024; // integer baud-rate divisor
-static constexpr uint32_t  UART_FBRD = 0x028; // fractional baud-rate divisor
-static constexpr uint32_t  UART_LCR  = 0x02C; // line control
-static constexpr uint32_t  UART_CR   = 0x030; // control register
+static constexpr uint32_t UART_DR = 0x000;   // data register
+static constexpr uint32_t UART_FR = 0x018;   // flag register
+static constexpr uint32_t UART_IBRD = 0x024; // integer baud-rate divisor
+static constexpr uint32_t UART_FBRD = 0x028; // fractional baud-rate divisor
+static constexpr uint32_t UART_LCR = 0x02C;  // line control
+static constexpr uint32_t UART_CR = 0x030;   // control register
 
 static constexpr uint32_t FR_RXFE = (1u << 4); // receive FIFO empty
 static constexpr uint32_t FR_TXFF = (1u << 5); // transmit FIFO full
@@ -53,12 +53,13 @@ void hal_init() {
     asm volatile("isb");
 #endif
 
-    ramfb_init();   // after the FPU enable: clang may use SIMD registers for copies
+    ramfb_init(); // after the FPU enable: clang may use SIMD registers for copies
 }
 
 void hal_putc(char c) {
     // Spin while transmit FIFO is full
-    while (*uart_reg(UART_FR) & FR_TXFF) {}
+    while (*uart_reg(UART_FR) & FR_TXFF) {
+    }
     *uart_reg(UART_DR) = static_cast<uint32_t>(static_cast<uint8_t>(c));
 }
 
@@ -70,12 +71,13 @@ int hal_getc() {
 
 [[noreturn]] void hal_halt() {
 #ifdef __aarch64__
-    for (;;) asm volatile("wfi");
+    for (;;)
+        asm volatile("wfi");
 #else
-    for (;;) {} // host build: busy loop (never called in practice)
+    for (;;) {
+    } // host build: busy loop (never called in practice)
 #endif
 }
-
 
 // ---------------------------------------------------------------------------
 // Timer: the generic timer's virtual counter (CNTVCT_EL0 / CNTFRQ_EL0)
@@ -100,58 +102,82 @@ int64_t HAL_Time() {
 // Run QEMU with `-device ramfb` (absent → display stays disabled).
 // ---------------------------------------------------------------------------
 
-static constexpr uintptr_t FW_CFG_BASE     = 0x09020000UL;
-static constexpr uint16_t  FW_CFG_FILE_DIR = 0x19;
-static constexpr uint32_t  DMA_CTL_ERROR = 0x01, DMA_CTL_READ = 0x02,
-                           DMA_CTL_SELECT = 0x08, DMA_CTL_WRITE = 0x10;
-static constexpr uint32_t  DRM_FORMAT_XRGB8888 = 0x34325258; // fourcc "XR24"
+static constexpr uintptr_t FW_CFG_BASE = 0x09020000UL;
+static constexpr uint16_t FW_CFG_FILE_DIR = 0x19;
+static constexpr uint32_t DMA_CTL_ERROR = 0x01, DMA_CTL_READ = 0x02, DMA_CTL_SELECT = 0x08,
+                          DMA_CTL_WRITE = 0x10;
+static constexpr uint32_t DRM_FORMAT_XRGB8888 = 0x34325258; // fourcc "XR24"
 
-static inline uint16_t be16(uint16_t v) { return __builtin_bswap16(v); }
-static inline uint32_t be32(uint32_t v) { return __builtin_bswap32(v); }
-static inline uint64_t be64(uint64_t v) { return __builtin_bswap64(v); }
+static inline uint16_t be16(uint16_t v) {
+    return __builtin_bswap16(v);
+}
+static inline uint32_t be32(uint32_t v) {
+    return __builtin_bswap32(v);
+}
+static inline uint64_t be64(uint64_t v) {
+    return __builtin_bswap64(v);
+}
 
-struct FwCfgDmaAccess { uint32_t control, length; uint64_t address; };
+struct FwCfgDmaAccess {
+    uint32_t control, length;
+    uint64_t address;
+};
 
 // Runs one fw_cfg DMA transfer on the item `key`; returns false on error.
 static bool fw_cfg_dma(uint16_t key, uint32_t ctl, void* buf, uint32_t len) {
     alignas(16) static volatile FwCfgDmaAccess acc;
     acc.control = be32((static_cast<uint32_t>(key) << 16) | DMA_CTL_SELECT | ctl);
-    acc.length  = be32(len);
+    acc.length = be32(len);
     acc.address = be64(reinterpret_cast<uint64_t>(buf));
     asm volatile("" ::: "memory");
     *reinterpret_cast<volatile uint64_t*>(FW_CFG_BASE + 16) =
-        be64(reinterpret_cast<uint64_t>(&acc));          // starts the transfer
+        be64(reinterpret_cast<uint64_t>(&acc)); // starts the transfer
     uint32_t c;
-    while ((c = be32(acc.control)) & ~DMA_CTL_ERROR) {}  // cleared when done
+    while ((c = be32(acc.control)) & ~DMA_CTL_ERROR) {
+    } // cleared when done
     return (c & DMA_CTL_ERROR) == 0;
 }
 
-struct FwCfgFile { uint32_t size; uint16_t select, reserved; char name[56]; };
+struct FwCfgFile {
+    uint32_t size;
+    uint16_t select, reserved;
+    char name[56];
+};
 
 static bool streq(const char* a, const char* b) {
-    while (*a && *a == *b) { ++a; ++b; }
+    while (*a && *a == *b) {
+        ++a;
+        ++b;
+    }
     return *a == *b;
 }
 
-alignas(4096) static uint32_t ramfb_pixels[FB_H][FB_W];   // XRGB8888, 3 MiB BSS
+alignas(4096) static uint32_t ramfb_pixels[FB_H][FB_W]; // XRGB8888, 3 MiB BSS
 static bool ramfb_ok = false;
 
 static void ramfb_init() {
     // The file directory: a big-endian entry count followed by the entries.
-    static struct { uint32_t count; FwCfgFile files[64]; } dir;
-    if (!fw_cfg_dma(FW_CFG_FILE_DIR, DMA_CTL_READ, &dir, sizeof dir)) return;
+    static struct {
+        uint32_t count;
+        FwCfgFile files[64];
+    } dir;
+    if (!fw_cfg_dma(FW_CFG_FILE_DIR, DMA_CTL_READ, &dir, sizeof dir))
+        return;
     uint32_t n = be32(dir.count);
-    if (n > 64) n = 64;
+    if (n > 64)
+        n = 64;
 
     for (uint32_t i = 0; i < n; ++i) {
-        if (!streq(dir.files[i].name, "etc/ramfb")) continue;
+        if (!streq(dir.files[i].name, "etc/ramfb"))
+            continue;
         struct __attribute__((packed)) {
-            uint64_t addr; uint32_t fourcc, flags, width, height, stride;
+            uint64_t addr;
+            uint32_t fourcc, flags, width, height, stride;
         } static cfg;
-        cfg.addr   = be64(reinterpret_cast<uint64_t>(&ramfb_pixels[0][0]));
+        cfg.addr = be64(reinterpret_cast<uint64_t>(&ramfb_pixels[0][0]));
         cfg.fourcc = be32(DRM_FORMAT_XRGB8888);
-        cfg.flags  = 0;
-        cfg.width  = be32(FB_W);
+        cfg.flags = 0;
+        cfg.width = be32(FB_W);
         cfg.height = be32(FB_H);
         cfg.stride = be32(FB_W * 4);
         ramfb_ok = fw_cfg_dma(be16(dir.files[i].select), DMA_CTL_WRITE, &cfg, sizeof cfg);
@@ -163,7 +189,8 @@ static void ramfb_init() {
 
 // The shadow buffer's layout and change tracking live in framebuffer.cpp.
 void hal_display_flush() {
-    if (ramfb_ok) fb_expand_xrgb(&ramfb_pixels[0][0]);
+    if (ramfb_ok)
+        fb_expand_xrgb(&ramfb_pixels[0][0]);
 }
 
 // ---------------------------------------------------------------------------
@@ -172,10 +199,14 @@ void hal_display_flush() {
 
 extern "C" [[noreturn]] void hal_exception(uint64_t kind, uint64_t esr, uint64_t elr,
                                            uint64_t far) {
-    hal_puts("\n*** exception "); hal_put_hex(kind);
-    hal_puts(" ESR="); hal_put_hex(esr);
-    hal_puts(" ELR="); hal_put_hex(elr);
-    hal_puts(" FAR="); hal_put_hex(far);
+    hal_puts("\n*** exception ");
+    hal_put_hex(kind);
+    hal_puts(" ESR=");
+    hal_put_hex(esr);
+    hal_puts(" ELR=");
+    hal_put_hex(elr);
+    hal_puts(" FAR=");
+    hal_put_hex(far);
     hal_puts("\n");
     hal_halt();
 }

@@ -19,27 +19,38 @@ struct Stmt;
 struct TypeExpr;
 struct Designator;
 
-using ExprPtr     = std::unique_ptr<Expr>;
-using StmtPtr     = std::unique_ptr<Stmt>;
-using TypePtr     = std::unique_ptr<TypeExpr>;
-using DesignPtr   = std::unique_ptr<Designator>;
+using ExprPtr = std::unique_ptr<Expr>;
+using StmtPtr = std::unique_ptr<Stmt>;
+using TypePtr = std::unique_ptr<TypeExpr>;
+using DesignPtr = std::unique_ptr<Designator>;
 
 // -----------------------------------------------------------------------
 // Selectors  (used inside Designator)
 // -----------------------------------------------------------------------
-struct FieldSelector  { std::string ident; SourceLoc loc; };
-struct IndexSelector  { ExprPtr index;      SourceLoc loc; };
-struct DerefSelector  {                     SourceLoc loc; };
-struct TypeGuardSelector { std::string qualident; std::string module; SourceLoc loc; };
+struct FieldSelector {
+    std::string ident;
+    SourceLoc loc;
+};
+struct IndexSelector {
+    ExprPtr index;
+    SourceLoc loc;
+};
+struct DerefSelector {
+    SourceLoc loc;
+};
+struct TypeGuardSelector {
+    std::string qualident;
+    std::string module;
+    SourceLoc loc;
+};
 
-using Selector = std::variant<FieldSelector, IndexSelector,
-                              DerefSelector, TypeGuardSelector>;
+using Selector = std::variant<FieldSelector, IndexSelector, DerefSelector, TypeGuardSelector>;
 
 // -----------------------------------------------------------------------
 // Designator  (qualident {selector})
 // -----------------------------------------------------------------------
 struct Designator {
-    std::string module;   // empty if unqualified
+    std::string module; // empty if unqualified
     std::string ident;
     std::vector<Selector> selectors;
     SourceLoc loc;
@@ -48,9 +59,8 @@ struct Designator {
 // -----------------------------------------------------------------------
 // Expressions
 // -----------------------------------------------------------------------
-enum class UnaryOp  { Plus, Minus, Not };
-enum class BinaryOp { Add, Sub, Mul, Div, IDiv, IMod, And, Or,
-                      Eq, Neq, Lt, Leq, Gt, Geq, In, Is };
+enum class UnaryOp { Plus, Minus, Not };
+enum class BinaryOp { Add, Sub, Mul, Div, IDiv, IMod, And, Or, Eq, Neq, Lt, Leq, Gt, Geq, In, Is };
 
 struct Expr {
     SourceLoc loc;
@@ -58,7 +68,7 @@ struct Expr {
 };
 
 struct IntLitExpr : Expr {
-    std::string raw;   // keep raw text; value parsing is for semantic phase
+    std::string raw; // keep raw text; value parsing is for semantic phase
 };
 
 struct RealLitExpr : Expr {
@@ -66,18 +76,18 @@ struct RealLitExpr : Expr {
 };
 
 struct StringLitExpr : Expr {
-    std::string raw;   // includes delimiters or X suffix
+    std::string raw; // includes delimiters or X suffix
 };
 
-struct NilExpr   : Expr {};
-struct TrueExpr  : Expr {};
+struct NilExpr : Expr {};
+struct TrueExpr : Expr {};
 struct FalseExpr : Expr {};
 
 // set = "{" [element {"," element}] "}"
 // element = expression [".." expression]
 struct SetElement {
     ExprPtr lo;
-    ExprPtr hi;   // nullptr if not a range
+    ExprPtr hi; // nullptr if not a range
 };
 struct SetExpr : Expr {
     std::vector<SetElement> elements;
@@ -90,13 +100,13 @@ struct DesignatorExpr : Expr {
 };
 
 struct UnaryExpr : Expr {
-    UnaryOp  op;
-    ExprPtr  operand;
+    UnaryOp op;
+    ExprPtr operand;
 };
 
 struct BinaryExpr : Expr {
     BinaryOp op;
-    ExprPtr  left, right;
+    ExprPtr left, right;
 };
 
 // -----------------------------------------------------------------------
@@ -108,12 +118,12 @@ struct TypeExpr {
 };
 
 struct QualIdentType : TypeExpr {
-    std::string module;   // empty if unqualified
+    std::string module; // empty if unqualified
     std::string ident;
 };
 
 struct ArrayTypeExpr : TypeExpr {
-    std::vector<ExprPtr> lengths;   // ARRAY l1, l2, ... OF type
+    std::vector<ExprPtr> lengths; // ARRAY l1, l2, ... OF type
     TypePtr elemType;
 };
 
@@ -125,7 +135,7 @@ struct FieldList {
 };
 
 struct RecordTypeExpr : TypeExpr {
-    std::string baseModule;   // from BaseType (may be empty)
+    std::string baseModule; // from BaseType (may be empty)
     std::string baseIdent;
     std::vector<FieldList> fields;
 };
@@ -143,8 +153,8 @@ struct FPSection {
 
 struct FormalParameters {
     std::vector<FPSection> sections;
-    std::string retModule;   // empty if unqualified
-    std::string retIdent;    // empty if no return type
+    std::string retModule; // empty if unqualified
+    std::string retIdent;  // empty if no return type
     SourceLoc loc;
 };
 
@@ -164,7 +174,7 @@ using StmtSeq = std::vector<StmtPtr>;
 
 struct AssignStmt : Stmt {
     DesignPtr target;
-    ExprPtr   value;
+    ExprPtr value;
 };
 
 struct ProcCallStmt : Stmt {
@@ -173,17 +183,17 @@ struct ProcCallStmt : Stmt {
 };
 
 struct IfBranch {
-    ExprPtr   cond;
-    StmtSeq   body;
+    ExprPtr cond;
+    StmtSeq body;
 };
 struct IfStmt : Stmt {
-    std::vector<IfBranch> branches;   // first = IF, rest = ELSIF
+    std::vector<IfBranch> branches; // first = IF, rest = ELSIF
     std::optional<StmtSeq> elseBranch;
 };
 
 struct CaseLabelRange {
     ExprPtr lo;
-    ExprPtr hi;   // nullptr if not ".." range
+    ExprPtr hi; // nullptr if not ".." range
 };
 struct CaseArm {
     std::vector<CaseLabelRange> labels;
@@ -200,7 +210,7 @@ struct WhileBranch {
     StmtSeq body;
 };
 struct WhileStmt : Stmt {
-    std::vector<WhileBranch> branches;   // first = WHILE, rest = ELSIF
+    std::vector<WhileBranch> branches; // first = WHILE, rest = ELSIF
 };
 
 struct RepeatStmt : Stmt {
@@ -210,13 +220,13 @@ struct RepeatStmt : Stmt {
 
 struct ForStmt : Stmt {
     std::string var;
-    ExprPtr     from, to;
-    ExprPtr     by;   // nullptr if BY omitted
-    StmtSeq     body;
+    ExprPtr from, to;
+    ExprPtr by; // nullptr if BY omitted
+    StmtSeq body;
 };
 
 struct ReturnStmt : Stmt {
-    ExprPtr value;  // nullptr if bare RETURN
+    ExprPtr value; // nullptr if bare RETURN
 };
 
 // -----------------------------------------------------------------------
@@ -238,7 +248,7 @@ struct TypeDecl {
 
 struct VarDecl {
     std::vector<std::string> names;
-    std::vector<bool>        exported;
+    std::vector<bool> exported;
     TypePtr type;
     SourceLoc loc;
 };
@@ -249,18 +259,18 @@ struct ProcDecl {
     std::optional<FormalParameters> params;
     // Body
     std::vector<ConstDecl> consts;
-    std::vector<TypeDecl>  types;
-    std::vector<VarDecl>   vars;
+    std::vector<TypeDecl> types;
+    std::vector<VarDecl> vars;
     std::vector<std::shared_ptr<ProcDecl>> procs;
-    StmtSeq                body;
-    ExprPtr                returnExpr;   // nullptr if absent
+    StmtSeq body;
+    ExprPtr returnExpr; // nullptr if absent
     SourceLoc loc;
 };
 
 struct DeclarationSequence {
     std::vector<ConstDecl> consts;
-    std::vector<TypeDecl>  types;
-    std::vector<VarDecl>   vars;
+    std::vector<TypeDecl> types;
+    std::vector<VarDecl> vars;
     std::vector<std::shared_ptr<ProcDecl>> procs;
 };
 
@@ -268,7 +278,7 @@ struct DeclarationSequence {
 // Module (top-level unit)
 // -----------------------------------------------------------------------
 struct ImportEntry {
-    std::string alias;    // empty → same as name
+    std::string alias; // empty → same as name
     std::string name;
     SourceLoc loc;
 };

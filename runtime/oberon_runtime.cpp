@@ -23,7 +23,8 @@ extern "C" {
 
 // Out.String(s)  — write a NUL-terminated string
 void Out_String(const char* s) {
-    if (s) std::fputs(s, stdout);
+    if (s)
+        std::fputs(s, stdout);
 }
 
 // Out.Ln  — write a newline and flush
@@ -39,7 +40,8 @@ void Out_Int(int64_t n, int64_t w) {
     char buf[32];
     int len = std::snprintf(buf, sizeof(buf), "%lld", static_cast<long long>(n));
     // Pad with spaces on the left if the field is wider than the number.
-    for (int64_t i = len; i < w; ++i) std::putchar(' ');
+    for (int64_t i = len; i < w; ++i)
+        std::putchar(' ');
     std::fputs(buf, stdout);
 }
 
@@ -48,7 +50,8 @@ void Out_Int(int64_t n, int64_t w) {
 void Out_Real(double x, int64_t w) {
     char buf[64];
     int len = std::snprintf(buf, sizeof(buf), "% .7G", x);
-    for (int64_t i = len; i < w; ++i) std::putchar(' ');
+    for (int64_t i = len; i < w; ++i)
+        std::putchar(' ');
     std::fputs(buf, stdout);
 }
 
@@ -77,8 +80,11 @@ void In_Real(double* x) {
 void In_Char(char* c) {
     int ch;
     // skip whitespace/newlines
-    do { ch = std::getchar(); } while (ch == '\n' || ch == '\r' || ch == ' ');
-    if (ch != EOF) *c = static_cast<char>(ch);
+    do {
+        ch = std::getchar();
+    } while (ch == '\n' || ch == '\r' || ch == ' ');
+    if (ch != EOF)
+        *c = static_cast<char>(ch);
 }
 
 // ---------------------------------------------------------------------------
@@ -93,7 +99,8 @@ void In_Char(char* c) {
 
 // Oberon_NEW(size) — allocate `size` zero-initialised bytes; abort on OOM.
 void* Oberon_NEW(int64_t size) {
-    if (size <= 0) size = 1;
+    if (size <= 0)
+        size = 1;
     void* p = std::calloc(1, static_cast<std::size_t>(size));
     if (!p) {
         std::fputs("Oberon runtime: out of memory\n", stderr);

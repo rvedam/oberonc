@@ -51,7 +51,8 @@ static void uart_init() {
 
 static void uart_putc(char c) {
     // wait for transmit holding register empty (LSR bit 5)
-    while (!(inb(COM1 + 5) & 0x20)) {}
+    while (!(inb(COM1 + 5) & 0x20)) {
+    }
     outb(COM1, static_cast<uint8_t>(c));
 }
 
@@ -59,16 +60,15 @@ static void uart_putc(char c) {
 // VGA text buffer (80×25, attribute 0x07 = light grey on black)
 // ---------------------------------------------------------------------------
 
-static constexpr uint32_t VGA_ADDR  = 0xB8000;
-static constexpr int      VGA_COLS  = 80;
-static constexpr int      VGA_ROWS  = 25;
+static constexpr uint32_t VGA_ADDR = 0xB8000;
+static constexpr int VGA_COLS = 80;
+static constexpr int VGA_ROWS = 25;
 
 static int vga_col = 0;
 static int vga_row = 0;
 
 static volatile uint16_t* vga() {
-    return reinterpret_cast<volatile uint16_t*>(
-        static_cast<uintptr_t>(VGA_ADDR));
+    return reinterpret_cast<volatile uint16_t*>(static_cast<uintptr_t>(VGA_ADDR));
 }
 
 static void vga_scroll() {
@@ -88,12 +88,17 @@ static void vga_putc(char c) {
         vga_col = 0;
         ++vga_row;
     } else {
-        buf[vga_row * VGA_COLS + vga_col] =
-            static_cast<uint16_t>(0x0700 | static_cast<uint8_t>(c));
+        buf[vga_row * VGA_COLS + vga_col] = static_cast<uint16_t>(0x0700 | static_cast<uint8_t>(c));
         ++vga_col;
-        if (vga_col >= VGA_COLS) { vga_col = 0; ++vga_row; }
+        if (vga_col >= VGA_COLS) {
+            vga_col = 0;
+            ++vga_row;
+        }
     }
-    if (vga_row >= VGA_ROWS) { vga_scroll(); vga_row = VGA_ROWS - 1; }
+    if (vga_row >= VGA_ROWS) {
+        vga_scroll();
+        vga_row = VGA_ROWS - 1;
+    }
 }
 
 // ---------------------------------------------------------------------------
@@ -101,11 +106,8 @@ static void vga_putc(char c) {
 // ---------------------------------------------------------------------------
 
 static uint32_t pci_read32(uint8_t bus, uint8_t dev, uint8_t func, uint8_t reg) {
-    uint32_t addr = (uint32_t(1) << 31)
-                  | (uint32_t(bus)  << 16)
-                  | (uint32_t(dev)  << 11)
-                  | (uint32_t(func) <<  8)
-                  | (reg & 0xFC);
+    uint32_t addr = (uint32_t(1) << 31) | (uint32_t(bus) << 16) | (uint32_t(dev) << 11) |
+                    (uint32_t(func) << 8) | (reg & 0xFC);
     outl(0xCF8, addr);
     return inl(0xCFC);
 }
@@ -129,7 +131,7 @@ static uint32_t pci_find_bar0(uint16_t vendor, uint16_t device) {
 // and let fb_expand_xrgb copy changes into it from hal_display_flush().
 // ---------------------------------------------------------------------------
 
-static constexpr uint16_t VBE_IDX  = 0x1CE;
+static constexpr uint16_t VBE_IDX = 0x1CE;
 static constexpr uint16_t VBE_DATA = 0x1CF;
 
 static inline void vbe_write(uint16_t idx, uint16_t val) {
@@ -147,17 +149,19 @@ static uint32_t* vbe_lfb = nullptr;
 static void vbe_init() {
     // Verify the Bochs VBE ID tag is present (0xB0C0..0xB0C5)
     uint16_t id = vbe_read(0x0);
-    if ((id & 0xFFF0) != 0xB0C0) return; // no VBE device
+    if ((id & 0xFFF0) != 0xB0C0)
+        return; // no VBE device
 
-    vbe_write(0x4, 0x0);      // disable VBE
-    vbe_write(0x1, FB_W);     // XRES
-    vbe_write(0x2, FB_H);     // YRES
-    vbe_write(0x3, 32);       // BPP = 32 (XRGB8888)
-    vbe_write(0x4, 0x41);     // enable + linear framebuffer mode
+    vbe_write(0x4, 0x0);  // disable VBE
+    vbe_write(0x1, FB_W); // XRES
+    vbe_write(0x2, FB_H); // YRES
+    vbe_write(0x3, 32);   // BPP = 32 (XRGB8888)
+    vbe_write(0x4, 0x41); // enable + linear framebuffer mode
 
     // Locate the VBE LFB via PCI BAR0 of the Bochs VGA device (0x1234:0x1111)
     uint32_t bar0 = pci_find_bar0(0x1234, 0x1111);
-    if (bar0 == 0) return;
+    if (bar0 == 0)
+        return;
 
     vbe_lfb = reinterpret_cast<uint32_t*>(static_cast<uintptr_t>(bar0));
 }
@@ -167,7 +171,7 @@ static void vbe_init() {
 // ---------------------------------------------------------------------------
 
 static uint64_t tsc_per_ms = 1;
-static uint64_t tsc_boot;                     // TSC at timer_init: HAL_Time's zero
+static uint64_t tsc_boot; // TSC at timer_init: HAL_Time's zero
 
 static inline uint64_t rdtsc() {
     uint32_t lo, hi;
@@ -176,14 +180,15 @@ static inline uint64_t rdtsc() {
 }
 
 static uint16_t pit_read() {
-    outb(0x43, 0x00);                         // latch channel 0
+    outb(0x43, 0x00); // latch channel 0
     uint8_t lo = inb(0x40), hi = inb(0x40);
     return static_cast<uint16_t>(lo | (hi << 8));
 }
 
 static void timer_init() {
-    outb(0x43, 0x34);                         // channel 0, lo/hi byte, mode 2
-    outb(0x40, 0x00); outb(0x40, 0x00);       // reload 65536 (~55 ms period)
+    outb(0x43, 0x34); // channel 0, lo/hi byte, mode 2
+    outb(0x40, 0x00);
+    outb(0x40, 0x00); // reload 65536 (~55 ms period)
     // Count 11932 PIT ticks (10 ms) while watching the TSC; the counter runs
     // down, so elapsed ticks are (previous - current) mod 65536. A PIT that
     // never counts (absent or gated off) must not hang the boot: give up
@@ -207,20 +212,24 @@ static void timer_init() {
         return;
     }
     tsc_per_ms = (t1 - t0) * 1193182 / (uint64_t(elapsed) * 1000);
-    if (tsc_per_ms == 0) tsc_per_ms = 1;
+    if (tsc_per_ms == 0)
+        tsc_per_ms = 1;
 }
 
-int64_t HAL_Time() { return static_cast<int64_t>((rdtsc() - tsc_boot) / tsc_per_ms); }
+int64_t HAL_Time() {
+    return static_cast<int64_t>((rdtsc() - tsc_boot) / tsc_per_ms);
+}
 
 // ---------------------------------------------------------------------------
 // HAL implementation
 // ---------------------------------------------------------------------------
 
 static void uart_print_hex32(uint32_t v) {
-    uart_putc('0'); uart_putc('x');
+    uart_putc('0');
+    uart_putc('x');
     for (int i = 28; i >= 0; i -= 4) {
         uint8_t n = (v >> i) & 0xF;
-        uart_putc(n < 10 ? '0'+n : 'A'+n-10);
+        uart_putc(n < 10 ? '0' + n : 'A' + n - 10);
     }
 }
 
@@ -232,14 +241,18 @@ void hal_init() {
     vbe_init();
     // Report VBE status on serial for debugging
     if (vbe_lfb) {
-        uart_putc('['); uart_putc('V'); uart_putc('B'); uart_putc('E');
+        uart_putc('[');
+        uart_putc('V');
+        uart_putc('B');
+        uart_putc('E');
         uart_putc(':');
-        uart_print_hex32(static_cast<uint32_t>(
-            reinterpret_cast<uintptr_t>(vbe_lfb)));
-        uart_putc(']'); uart_putc('\n');
+        uart_print_hex32(static_cast<uint32_t>(reinterpret_cast<uintptr_t>(vbe_lfb)));
+        uart_putc(']');
+        uart_putc('\n');
     } else {
         const char* msg = "[VBE:none]\n";
-        while (*msg) uart_putc(*msg++);
+        while (*msg)
+            uart_putc(*msg++);
     }
 }
 
@@ -257,7 +270,8 @@ int hal_getc() {
 
 [[noreturn]] void hal_halt() {
     asm volatile("cli");
-    for (;;) asm volatile("hlt");
+    for (;;)
+        asm volatile("hlt");
 }
 
 // ---------------------------------------------------------------------------
@@ -266,16 +280,21 @@ int hal_getc() {
 
 // The shadow buffer's layout and change tracking live in framebuffer.cpp.
 void hal_display_flush() {
-    if (vbe_lfb) fb_expand_xrgb(vbe_lfb);
+    if (vbe_lfb)
+        fb_expand_xrgb(vbe_lfb);
 }
 
 // Called by the IDT stubs in boot.S for every CPU exception: report and stop.
-extern "C" [[noreturn]] void hal_exception(uint64_t vector, uint64_t error,
-                                           uint64_t rip, uint64_t cr2) {
-    hal_puts("\n*** exception "); hal_put_hex(vector);
-    hal_puts(" error="); hal_put_hex(error);
-    hal_puts(" RIP="); hal_put_hex(rip);
-    hal_puts(" CR2="); hal_put_hex(cr2);
+extern "C" [[noreturn]] void hal_exception(uint64_t vector, uint64_t error, uint64_t rip,
+                                           uint64_t cr2) {
+    hal_puts("\n*** exception ");
+    hal_put_hex(vector);
+    hal_puts(" error=");
+    hal_put_hex(error);
+    hal_puts(" RIP=");
+    hal_put_hex(rip);
+    hal_puts(" CR2=");
+    hal_put_hex(cr2);
     hal_puts("\n");
     hal_halt();
 }

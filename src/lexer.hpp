@@ -12,20 +12,22 @@
 // Oberon comments are (* ... *) and may be nested to arbitrary depth.
 // -----------------------------------------------------------------------
 class Lexer {
-public:
+  public:
     explicit Lexer(std::string_view source, std::string filename = "<input>");
 
     // Advance and return the next token.
     Token next();
 
-    const std::string& filename() const { return filename_; }
+    const std::string& filename() const {
+        return filename_;
+    }
 
-private:
+  private:
     std::string_view src_;
-    std::string      filename_;
-    std::size_t      pos_  = 0;
-    int              line_ = 1;
-    int              col_  = 1;
+    std::string filename_;
+    std::size_t pos_ = 0;
+    int line_ = 1;
+    int col_ = 1;
 
     // Low-level character access
     [[nodiscard]] char peek(int offset = 0) const noexcept;
@@ -36,11 +38,13 @@ private:
     void skipWhitespaceAndComments();
 
     // Scan individual token categories
-    Token scanIdent();          // letter {letter | digit}  → may be keyword
-    Token scanNumber();         // integer or real
-    Token scanString();         // "..." or digit{hexDigit}X
+    Token scanIdent();  // letter {letter | digit}  → may be keyword
+    Token scanNumber(); // integer or real
+    Token scanString(); // "..." or digit{hexDigit}X
     Token makeToken(TokenKind k, std::string text, SourceLoc loc);
 
     // Current source location
-    SourceLoc loc() const { return {line_, col_}; }
+    SourceLoc loc() const {
+        return {line_, col_};
+    }
 };

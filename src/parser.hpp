@@ -19,19 +19,23 @@ struct ParseError : std::runtime_error {
 };
 
 class Parser {
-public:
+  public:
     explicit Parser(Lexer& lexer);
 
     // Parse a full compilation unit.
     [[nodiscard]] Module parseModule();
 
-private:
-    Lexer&  lex_;
-    Token   cur_;
+  private:
+    Lexer& lex_;
+    Token cur_;
 
     // ---- Token management ---------------------------------------------
-    const Token& current() const { return cur_; }
-    TokenKind    kind()    const { return cur_.kind; }
+    const Token& current() const {
+        return cur_;
+    }
+    TokenKind kind() const {
+        return cur_.kind;
+    }
 
     // Consume and return the current token; advance to next.
     Token advance();
@@ -49,30 +53,30 @@ private:
     // ---- Grammar productions ------------------------------------------
     // Lexical
     std::string parseIdent();
-    std::pair<std::string,std::string> parseQualident();  // {module, ident}
-    std::pair<std::string,bool>        parseIdentdef();   // {name, exported}
+    std::pair<std::string, std::string> parseQualident(); // {module, ident}
+    std::pair<std::string, bool> parseIdentdef();         // {name, exported}
 
     // Types
-    TypePtr            parseType();
-    TypePtr            parseArrayType();
-    TypePtr            parseRecordType();
-    FieldList          parseFieldList();
-    TypePtr            parsePointerType();
-    TypePtr            parseProcedureType();
-    FormalParameters   parseFormalParameters();
-    FPSection          parseFPSection();
-    TypePtr            parseFormalType();
+    TypePtr parseType();
+    TypePtr parseArrayType();
+    TypePtr parseRecordType();
+    FieldList parseFieldList();
+    TypePtr parsePointerType();
+    TypePtr parseProcedureType();
+    FormalParameters parseFormalParameters();
+    FPSection parseFPSection();
+    TypePtr parseFormalType();
 
     // Expressions
-    ExprPtr  parseExpression();
-    ExprPtr  parseSimpleExpression();
-    ExprPtr  parseTerm();
-    ExprPtr  parseFactor();
-    SetExpr* parseSet();          // returns heap-allocated node
+    ExprPtr parseExpression();
+    ExprPtr parseSimpleExpression();
+    ExprPtr parseTerm();
+    ExprPtr parseFactor();
+    SetExpr* parseSet(); // returns heap-allocated node
     DesignPtr parseDesignator();
 
     std::optional<std::vector<ExprPtr>> parseActualParameters();
-    std::vector<ExprPtr>                parseExpList();
+    std::vector<ExprPtr> parseExpList();
 
     // Statements
     StmtSeq parseStatementSequence();
@@ -84,15 +88,15 @@ private:
     StmtPtr parseForStatement();
 
     // Case helpers
-    CaseArm        parseCaseArm();
+    CaseArm parseCaseArm();
     CaseLabelRange parseLabelRange();
-    ExprPtr        parseLabel();
+    ExprPtr parseLabel();
 
     // Declarations
     DeclarationSequence parseDeclarationSequence();
-    ConstDecl           parseConstDeclaration();
-    TypeDecl            parseTypeDeclaration();
-    VarDecl             parseVariableDeclaration();
+    ConstDecl parseConstDeclaration();
+    TypeDecl parseTypeDeclaration();
+    VarDecl parseVariableDeclaration();
     std::shared_ptr<ProcDecl> parseProcedureDeclaration();
 
     // Relation / operator helpers (return std::nullopt if not a relation)

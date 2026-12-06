@@ -5,7 +5,9 @@
 // -----------------------------------------------------------------------
 // Constructor / token management
 // -----------------------------------------------------------------------
-Parser::Parser(Lexer& lexer) : lex_(lexer), cur_(lex_.next()) {}
+Parser::Parser(Lexer& lexer)
+    : lex_(lexer)
+    , cur_(lex_.next()) {}
 
 Token Parser::advance() {
     Token t = cur_;
@@ -20,19 +22,20 @@ Token Parser::expect(TokenKind k) {
 }
 
 bool Parser::match(TokenKind k) {
-    if (cur_.kind != k) return false;
+    if (cur_.kind != k)
+        return false;
     advance();
     return true;
 }
 
 void Parser::error(const std::string& msg) {
-    throw ParseError(std::format("{}:{}:{}: {}",
-        lex_.filename(), cur_.loc.line, cur_.loc.column, msg));
+    throw ParseError(
+        std::format("{}:{}:{}: {}", lex_.filename(), cur_.loc.line, cur_.loc.column, msg));
 }
 
 void Parser::errorExpected(const std::string& what) {
-    error(std::format("expected {} but got '{}'",
-        what, (cur_.text.empty() ? tokenKindName(cur_.kind) : cur_.text)));
+    error(std::format("expected {} but got '{}'", what,
+                      (cur_.text.empty() ? tokenKindName(cur_.kind) : cur_.text)));
 }
 
 // -----------------------------------------------------------------------
@@ -48,10 +51,10 @@ std::string Parser::parseIdent() {
 
 // qualident = [ident "."] ident
 // We return {module, name} where module is empty if unqualified.
-std::pair<std::string,std::string> Parser::parseQualident() {
+std::pair<std::string, std::string> Parser::parseQualident() {
     std::string first = parseIdent();
     if (kind() == TokenKind::Dot) {
-        advance();   // consume '.'
+        advance(); // consume '.'
         std::string second = parseIdent();
         return {first, second};
     }
@@ -59,9 +62,9 @@ std::pair<std::string,std::string> Parser::parseQualident() {
 }
 
 // identdef = ident ["*"]
-std::pair<std::string,bool> Parser::parseIdentdef() {
-    std::string name     = parseIdent();
-    bool        exported = match(TokenKind::Star);
+std::pair<std::string, bool> Parser::parseIdentdef() {
+    std::string name = parseIdent();
+    bool exported = match(TokenKind::Star);
     return {name, exported};
 }
 
@@ -76,13 +79,19 @@ TypePtr Parser::parseType() {
     case TokenKind::Ident: {
         auto [mod, id] = parseQualident();
         auto n = std::make_unique<QualIdentType>();
-        n->loc = l; n->module = mod; n->ident = id;
+        n->loc = l;
+        n->module = mod;
+        n->ident = id;
         return n;
     }
-    case TokenKind::Array:     return parseArrayType();
-    case TokenKind::Record:    return parseRecordType();
-    case TokenKind::Pointer:   return parsePointerType();
-    case TokenKind::Procedure: return parseProcedureType();
+    case TokenKind::Array:
+        return parseArrayType();
+    case TokenKind::Record:
+        return parseRecordType();
+    case TokenKind::Pointer:
+        return parsePointerType();
+    case TokenKind::Procedure:
+        return parseProcedureType();
     default:
         errorExpected("type");
     }
@@ -114,14 +123,16 @@ TypePtr Parser::parseRecordType() {
 
     if (match(TokenKind::LParen)) {
         auto [mod, id] = parseQualident();
-        node->baseModule = mod; node->baseIdent = id;
+        node->baseModule = mod;
+        node->baseIdent = id;
         expect(TokenKind::RParen);
     }
 
     // FieldListSequence: FieldList may be empty (ident starts a FieldList)
     while (kind() == TokenKind::Ident) {
         node->fields.push_back(parseFieldList());
-        if (!match(TokenKind::Semicolon)) break;
+        if (!match(TokenKind::Semicolon))
+            break;
     }
 
     expect(TokenKind::End);
@@ -150,7 +161,7 @@ TypePtr Parser::parsePointerType() {
     expect(TokenKind::Pointer);
     expect(TokenKind::To);
     auto node = std::make_unique<PointerTypeExpr>();
-    node->loc  = l;
+    node->loc = l;
     node->base = parseType();
     return node;
 }
@@ -179,7 +190,8 @@ FormalParameters Parser::parseFormalParameters() {
     expect(TokenKind::RParen);
     if (match(TokenKind::Colon)) {
         auto [mod, id] = parseQualident();
-        fp.retModule = mod; fp.retIdent = id;
+        fp.retModule = mod;
+        fp.retIdent = id;
     }
     return fp;
 }
@@ -187,7 +199,7 @@ FormalParameters Parser::parseFormalParameters() {
 // FPSection = [VAR] ident {"," ident} ":" FormalType
 FPSection Parser::parseFPSection() {
     FPSection s;
-    s.loc   = cur_.loc;
+    s.loc = cur_.loc;
     s.isVar = match(TokenKind::Var);
     s.names.push_back(parseIdent());
     while (match(TokenKind::Comma))
@@ -204,13 +216,15 @@ TypePtr Parser::parseFormalType() {
         expect(TokenKind::Array);
         expect(TokenKind::Of);
         auto node = std::make_unique<ArrayTypeExpr>();
-        node->loc      = l;
+        node->loc = l;
         node->elemType = parseFormalType();
         return node;
     }
     auto [mod, id] = parseQualident();
     auto node = std::make_unique<QualIdentType>();
-    node->loc = l; node->module = mod; node->ident = id;
+    node->loc = l;
+    node->module = mod;
+    node->ident = id;
     return node;
 }
 
@@ -220,14 +234,15 @@ TypePtr Parser::parseFormalType() {
 
 // expression = SimpleExpression [relation SimpleExpression]
 ExprPtr Parser::parseExpression() {
-    SourceLoc l   = cur_.loc;
-    ExprPtr   lhs = parseSimpleExpression();
-    auto      rel = tryRelation();
-    if (!rel) return lhs;
-    auto node   = std::make_unique<BinaryExpr>();
-    node->loc   = l;
-    node->op    = *rel;
-    node->left  = std::move(lhs);
+    SourceLoc l = cur_.loc;
+    ExprPtr lhs = parseSimpleExpression();
+    auto rel = tryRelation();
+    if (!rel)
+        return lhs;
+    auto node = std::make_unique<BinaryExpr>();
+    node->loc = l;
+    node->op = *rel;
+    node->left = std::move(lhs);
     node->right = parseSimpleExpression();
     return node;
 }
@@ -235,30 +250,47 @@ ExprPtr Parser::parseExpression() {
 // relation = "=" | "#" | "<" | "<=" | ">" | ">=" | IN | IS
 std::optional<BinaryOp> Parser::tryRelation() {
     switch (kind()) {
-    case TokenKind::Eq:      advance(); return BinaryOp::Eq;
-    case TokenKind::Hash:    advance(); return BinaryOp::Neq;
-    case TokenKind::Lt:      advance(); return BinaryOp::Lt;
-    case TokenKind::Leq:     advance(); return BinaryOp::Leq;
-    case TokenKind::Gt:      advance(); return BinaryOp::Gt;
-    case TokenKind::Geq:     advance(); return BinaryOp::Geq;
-    case TokenKind::In:      advance(); return BinaryOp::In;
-    case TokenKind::Is:      advance(); return BinaryOp::Is;
-    default:                           return std::nullopt;
+    case TokenKind::Eq:
+        advance();
+        return BinaryOp::Eq;
+    case TokenKind::Hash:
+        advance();
+        return BinaryOp::Neq;
+    case TokenKind::Lt:
+        advance();
+        return BinaryOp::Lt;
+    case TokenKind::Leq:
+        advance();
+        return BinaryOp::Leq;
+    case TokenKind::Gt:
+        advance();
+        return BinaryOp::Gt;
+    case TokenKind::Geq:
+        advance();
+        return BinaryOp::Geq;
+    case TokenKind::In:
+        advance();
+        return BinaryOp::In;
+    case TokenKind::Is:
+        advance();
+        return BinaryOp::Is;
+    default:
+        return std::nullopt;
     }
 }
 
 // SimpleExpression = ["+" | "-"] term {AddOperator term}
 ExprPtr Parser::parseSimpleExpression() {
     SourceLoc l = cur_.loc;
-    ExprPtr   lhs;
+    ExprPtr lhs;
 
     // Optional leading sign
     if (kind() == TokenKind::Plus || kind() == TokenKind::Minus) {
         UnaryOp op = (kind() == TokenKind::Plus) ? UnaryOp::Plus : UnaryOp::Minus;
         advance();
-        auto u   = std::make_unique<UnaryExpr>();
-        u->loc   = l;
-        u->op    = op;
+        auto u = std::make_unique<UnaryExpr>();
+        u->loc = l;
+        u->op = op;
         u->operand = parseTerm();
         lhs = std::move(u);
     } else {
@@ -266,10 +298,10 @@ ExprPtr Parser::parseSimpleExpression() {
     }
 
     while (auto op = tryAddOperator()) {
-        auto node   = std::make_unique<BinaryExpr>();
-        node->loc   = l;
-        node->op    = *op;
-        node->left  = std::move(lhs);
+        auto node = std::make_unique<BinaryExpr>();
+        node->loc = l;
+        node->op = *op;
+        node->left = std::move(lhs);
         node->right = parseTerm();
         lhs = std::move(node);
     }
@@ -279,22 +311,29 @@ ExprPtr Parser::parseSimpleExpression() {
 // AddOperator = "+" | "-" | OR
 std::optional<BinaryOp> Parser::tryAddOperator() {
     switch (kind()) {
-    case TokenKind::Plus:  advance(); return BinaryOp::Add;
-    case TokenKind::Minus: advance(); return BinaryOp::Sub;
-    case TokenKind::Or:    advance(); return BinaryOp::Or;
-    default:                          return std::nullopt;
+    case TokenKind::Plus:
+        advance();
+        return BinaryOp::Add;
+    case TokenKind::Minus:
+        advance();
+        return BinaryOp::Sub;
+    case TokenKind::Or:
+        advance();
+        return BinaryOp::Or;
+    default:
+        return std::nullopt;
     }
 }
 
 // term = factor {MulOperator factor}
 ExprPtr Parser::parseTerm() {
-    SourceLoc l   = cur_.loc;
-    ExprPtr   lhs = parseFactor();
+    SourceLoc l = cur_.loc;
+    ExprPtr lhs = parseFactor();
     while (auto op = tryMulOperator()) {
-        auto node   = std::make_unique<BinaryExpr>();
-        node->loc   = l;
-        node->op    = *op;
-        node->left  = std::move(lhs);
+        auto node = std::make_unique<BinaryExpr>();
+        node->loc = l;
+        node->op = *op;
+        node->left = std::move(lhs);
         node->right = parseFactor();
         lhs = std::move(node);
     }
@@ -304,12 +343,23 @@ ExprPtr Parser::parseTerm() {
 // MulOperator = "*" | "/" | DIV | MOD | "&"
 std::optional<BinaryOp> Parser::tryMulOperator() {
     switch (kind()) {
-    case TokenKind::Star:  advance(); return BinaryOp::Mul;
-    case TokenKind::Slash: advance(); return BinaryOp::Div;
-    case TokenKind::Div:   advance(); return BinaryOp::IDiv;
-    case TokenKind::Mod:   advance(); return BinaryOp::IMod;
-    case TokenKind::Amp:   advance(); return BinaryOp::And;
-    default:                          return std::nullopt;
+    case TokenKind::Star:
+        advance();
+        return BinaryOp::Mul;
+    case TokenKind::Slash:
+        advance();
+        return BinaryOp::Div;
+    case TokenKind::Div:
+        advance();
+        return BinaryOp::IDiv;
+    case TokenKind::Mod:
+        advance();
+        return BinaryOp::IMod;
+    case TokenKind::Amp:
+        advance();
+        return BinaryOp::And;
+    default:
+        return std::nullopt;
     }
 }
 
@@ -323,42 +373,52 @@ ExprPtr Parser::parseFactor() {
     switch (kind()) {
     case TokenKind::Integer: {
         auto n = std::make_unique<IntLitExpr>();
-        n->loc = l; n->raw = advance().text;
+        n->loc = l;
+        n->raw = advance().text;
         return n;
     }
     case TokenKind::Real: {
         auto n = std::make_unique<RealLitExpr>();
-        n->loc = l; n->raw = advance().text;
+        n->loc = l;
+        n->raw = advance().text;
         return n;
     }
     case TokenKind::String: {
         auto n = std::make_unique<StringLitExpr>();
-        n->loc = l; n->raw = advance().text;
+        n->loc = l;
+        n->raw = advance().text;
         return n;
     }
     case TokenKind::HexStr: {
         // $hh hh ...$ byte array literal — only valid as argument to SYSTEM.ADR
         auto n = std::make_unique<StringLitExpr>();
-        n->loc = l; n->raw = "$" + advance().text + "$";
+        n->loc = l;
+        n->raw = "$" + advance().text + "$";
         return n;
     }
     case TokenKind::Nil: {
         advance();
-        auto n = std::make_unique<NilExpr>(); n->loc = l; return n;
+        auto n = std::make_unique<NilExpr>();
+        n->loc = l;
+        return n;
     }
     case TokenKind::True: {
         advance();
-        auto n = std::make_unique<TrueExpr>(); n->loc = l; return n;
+        auto n = std::make_unique<TrueExpr>();
+        n->loc = l;
+        return n;
     }
     case TokenKind::False: {
         advance();
-        auto n = std::make_unique<FalseExpr>(); n->loc = l; return n;
+        auto n = std::make_unique<FalseExpr>();
+        n->loc = l;
+        return n;
     }
     case TokenKind::LBrace: {
         // set = "{" [element {"," element}] "}"
-        auto n  = std::make_unique<SetExpr>();
-        n->loc  = l;
-        advance();  // consume '{'
+        auto n = std::make_unique<SetExpr>();
+        n->loc = l;
+        advance(); // consume '{'
         if (kind() != TokenKind::RBrace) {
             auto parseElement = [&]() {
                 SetElement e;
@@ -375,7 +435,7 @@ ExprPtr Parser::parseFactor() {
         return n;
     }
     case TokenKind::LParen: {
-        advance();  // consume '('
+        advance(); // consume '('
         ExprPtr e = parseExpression();
         expect(TokenKind::RParen);
         return e;
@@ -383,7 +443,8 @@ ExprPtr Parser::parseFactor() {
     case TokenKind::Tilde: {
         advance();
         auto n = std::make_unique<UnaryExpr>();
-        n->loc = l; n->op = UnaryOp::Not;
+        n->loc = l;
+        n->op = UnaryOp::Not;
         n->operand = parseFactor();
         return n;
     }
@@ -394,8 +455,8 @@ ExprPtr Parser::parseFactor() {
         // another selector (".", "[", "^", "(").  We detect this after the fact:
         // if ActualParameters contain exactly one plain qualident AND the next token
         // is a selector, fold it as TypeGuardSelector and continue parsing selectors.
-        auto node   = std::make_unique<DesignatorExpr>();
-        node->loc   = l;
+        auto node = std::make_unique<DesignatorExpr>();
+        node->loc = l;
         node->desig = parseDesignator();
         while (kind() == TokenKind::LParen) {
             auto args = parseActualParameters();
@@ -408,8 +469,7 @@ ExprPtr Parser::parseFactor() {
                         nk == TokenKind::Caret || nk == TokenKind::LParen) {
                         // Type guard: fold into the designator and continue.
                         node->desig->selectors.push_back(TypeGuardSelector{
-                            argDE->desig->ident, argDE->desig->module,
-                            argDE->desig->loc});
+                            argDE->desig->ident, argDE->desig->module, argDE->desig->loc});
                         parsePostSelectors(*node->desig);
                         isTypeGuard = true;
                     }
@@ -445,23 +505,23 @@ DesignPtr Parser::parseDesignator() {
         // peek one more: if what follows '.' is an ident, treat as qualident
         // We have only 1-token lookahead, so we tentatively consume '.' here
         // and check that the next token is an ident.
-        Token dot = advance();   // consume '.'
+        Token dot = advance(); // consume '.'
         if (kind() == TokenKind::Ident) {
             d->module = first;
-            d->ident  = parseIdent();
+            d->ident = parseIdent();
         } else {
             // Not a qualident – it was a field selector after all.
             // Re-interpret: ident is the name, and we add a pending field sel.
             // But we already consumed '.', so we just build it as a selector.
             d->module = "";
-            d->ident  = first;
+            d->ident = first;
             // The field selector target is whatever follows (which is NOT an ident
             // here – that's a parse error).
             errorExpected("identifier after '.'");
         }
     } else {
         d->module = "";
-        d->ident  = first;
+        d->ident = first;
     }
 
     // {selector}
@@ -547,9 +607,11 @@ std::vector<ExprPtr> Parser::parseExpList() {
 // StatementSequence = statement {";" statement}
 StmtSeq Parser::parseStatementSequence() {
     StmtSeq seq;
-    if (auto s = parseStatement()) seq.push_back(std::move(s));
+    if (auto s = parseStatement())
+        seq.push_back(std::move(s));
     while (match(TokenKind::Semicolon)) {
-        if (auto s = parseStatement()) seq.push_back(std::move(s));
+        if (auto s = parseStatement())
+            seq.push_back(std::move(s));
     }
     return seq;
 }
@@ -563,11 +625,16 @@ StmtPtr Parser::parseStatement() {
     SourceLoc l = cur_.loc;
 
     switch (kind()) {
-    case TokenKind::If:     return parseIfStatement();
-    case TokenKind::Case:   return parseCaseStatement();
-    case TokenKind::While:  return parseWhileStatement();
-    case TokenKind::Repeat: return parseRepeatStatement();
-    case TokenKind::For:    return parseForStatement();
+    case TokenKind::If:
+        return parseIfStatement();
+    case TokenKind::Case:
+        return parseCaseStatement();
+    case TokenKind::While:
+        return parseWhileStatement();
+    case TokenKind::Repeat:
+        return parseRepeatStatement();
+    case TokenKind::For:
+        return parseForStatement();
 
     case TokenKind::Ident: {
         // Could be assignment or procedure call.
@@ -589,8 +656,7 @@ StmtPtr Parser::parseStatement() {
                         nk == TokenKind::Assign) {
                         // Type guard: fold into the designator.
                         d->selectors.push_back(TypeGuardSelector{
-                            argDE->desig->ident, argDE->desig->module,
-                            argDE->desig->loc});
+                            argDE->desig->ident, argDE->desig->module, argDE->desig->loc});
                         if (nk != TokenKind::Assign)
                             parsePostSelectors(*d);
                         promoted = true;
@@ -599,10 +665,10 @@ StmtPtr Parser::parseStatement() {
             }
             if (!promoted) {
                 // Not a type guard: procedure call statement.
-                auto s  = std::make_unique<ProcCallStmt>();
-                s->loc  = l;
+                auto s = std::make_unique<ProcCallStmt>();
+                s->loc = l;
                 s->desig = std::move(d);
-                s->args  = std::move(args);
+                s->args = std::move(args);
                 return s;
             }
         }
@@ -610,15 +676,15 @@ StmtPtr Parser::parseStatement() {
         if (kind() == TokenKind::Assign) {
             // assignment = designator ":=" expression
             advance();
-            auto s    = std::make_unique<AssignStmt>();
-            s->loc    = l;
+            auto s = std::make_unique<AssignStmt>();
+            s->loc = l;
             s->target = std::move(d);
-            s->value  = parseExpression();
+            s->value = parseExpression();
             return s;
         } else {
             // ProcedureCall = designator [ActualParameters]
-            auto s  = std::make_unique<ProcCallStmt>();
-            s->loc  = l;
+            auto s = std::make_unique<ProcCallStmt>();
+            s->loc = l;
             s->desig = std::move(d);
             return s;
         }
@@ -666,8 +732,8 @@ StmtPtr Parser::parseIfStatement() {
 StmtPtr Parser::parseCaseStatement() {
     SourceLoc l = cur_.loc;
     expect(TokenKind::Case);
-    auto node  = std::make_unique<CaseStmt>();
-    node->loc  = l;
+    auto node = std::make_unique<CaseStmt>();
+    node->loc = l;
     node->expr = parseExpression();
     expect(TokenKind::Of);
 
@@ -710,18 +776,25 @@ ExprPtr Parser::parseLabel() {
     SourceLoc l = cur_.loc;
     if (kind() == TokenKind::Integer) {
         auto n = std::make_unique<IntLitExpr>();
-        n->loc = l; n->raw = advance().text; return n;
+        n->loc = l;
+        n->raw = advance().text;
+        return n;
     }
     if (kind() == TokenKind::String) {
         auto n = std::make_unique<StringLitExpr>();
-        n->loc = l; n->raw = advance().text; return n;
+        n->loc = l;
+        n->raw = advance().text;
+        return n;
     }
     if (kind() == TokenKind::Ident) {
         auto [mod, id] = parseQualident();
         auto d = std::make_unique<Designator>();
-        d->loc = l; d->module = mod; d->ident = id;
+        d->loc = l;
+        d->module = mod;
+        d->ident = id;
         auto e = std::make_unique<DesignatorExpr>();
-        e->loc = l; e->desig = std::move(d);
+        e->loc = l;
+        e->desig = std::move(d);
         return e;
     }
     errorExpected("case label (integer, string, or identifier)");
@@ -757,9 +830,9 @@ StmtPtr Parser::parseWhileStatement() {
 StmtPtr Parser::parseRepeatStatement() {
     SourceLoc l = cur_.loc;
     expect(TokenKind::Repeat);
-    auto node   = std::make_unique<RepeatStmt>();
-    node->loc   = l;
-    node->body  = parseStatementSequence();
+    auto node = std::make_unique<RepeatStmt>();
+    node->loc = l;
+    node->body = parseStatementSequence();
     expect(TokenKind::Until);
     node->until = parseExpression();
     return node;
@@ -776,7 +849,7 @@ StmtPtr Parser::parseForStatement() {
     expect(TokenKind::Assign);
     node->from = parseExpression();
     expect(TokenKind::To);
-    node->to   = parseExpression();
+    node->to = parseExpression();
     if (match(TokenKind::By))
         node->by = parseExpression();
     expect(TokenKind::Do);
@@ -827,10 +900,10 @@ ConstDecl Parser::parseConstDeclaration() {
     ConstDecl c;
     c.loc = cur_.loc;
     auto [name, exp] = parseIdentdef();
-    c.name     = name;
+    c.name = name;
     c.exported = exp;
     expect(TokenKind::Eq);
-    c.value = parseExpression();   // ConstExpression = expression
+    c.value = parseExpression(); // ConstExpression = expression
     return c;
 }
 
@@ -839,7 +912,7 @@ TypeDecl Parser::parseTypeDeclaration() {
     TypeDecl t;
     t.loc = cur_.loc;
     auto [name, exp] = parseIdentdef();
-    t.name     = name;
+    t.name = name;
     t.exported = exp;
     expect(TokenKind::Eq);
     t.type = parseType();
@@ -871,21 +944,21 @@ VarDecl Parser::parseVariableDeclaration() {
 std::shared_ptr<ProcDecl> Parser::parseProcedureDeclaration() {
     SourceLoc l = cur_.loc;
     expect(TokenKind::Procedure);
-    auto node  = std::make_shared<ProcDecl>();
-    node->loc  = l;
+    auto node = std::make_shared<ProcDecl>();
+    node->loc = l;
     auto [name, exp] = parseIdentdef();
-    node->name     = name;
+    node->name = name;
     node->exported = exp;
     if (kind() == TokenKind::LParen)
         node->params = parseFormalParameters();
     expect(TokenKind::Semicolon);
 
     // ProcedureBody
-    auto ds    = parseDeclarationSequence();
+    auto ds = parseDeclarationSequence();
     node->consts = std::move(ds.consts);
-    node->types  = std::move(ds.types);
-    node->vars   = std::move(ds.vars);
-    node->procs  = std::move(ds.procs);
+    node->types = std::move(ds.types);
+    node->vars = std::move(ds.vars);
+    node->procs = std::move(ds.procs);
 
     if (match(TokenKind::Begin))
         node->body = parseStatementSequence();
@@ -899,8 +972,8 @@ std::shared_ptr<ProcDecl> Parser::parseProcedureDeclaration() {
     // Trailing ident must match procedure name
     std::string closing = parseIdent();
     if (closing != node->name)
-        error(std::format("closing identifier '{}' does not match procedure name '{}'",
-            closing, node->name));
+        error(std::format("closing identifier '{}' does not match procedure name '{}'", closing,
+                          node->name));
     return node;
 }
 
@@ -923,11 +996,11 @@ Module Parser::parseModule() {
     while (match(TokenKind::Import)) {
         auto parseImport = [&]() {
             ImportEntry ie;
-            ie.loc  = cur_.loc;
+            ie.loc = cur_.loc;
             ie.name = parseIdent();
             if (match(TokenKind::Assign)) {
                 ie.alias = ie.name;
-                ie.name  = parseIdent();
+                ie.name = parseIdent();
             }
             return ie;
         };
@@ -947,8 +1020,8 @@ Module Parser::parseModule() {
 
     std::string closing = parseIdent();
     if (closing != m.name)
-        error(std::format("closing identifier '{}' does not match module name '{}'",
-            closing, m.name));
+        error(std::format("closing identifier '{}' does not match module name '{}'", closing,
+                          m.name));
     expect(TokenKind::Dot);
 
     return m;

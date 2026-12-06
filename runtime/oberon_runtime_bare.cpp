@@ -11,13 +11,17 @@
 // ---------------------------------------------------------------------------
 
 static void bare_puts(const char* s) {
-    while (*s) hal_putc(*s++);
+    while (*s)
+        hal_putc(*s++);
 }
 
-extern "C" void hal_puts(const char* s) { bare_puts(s); }
+extern "C" void hal_puts(const char* s) {
+    bare_puts(s);
+}
 
 extern "C" void hal_put_hex(uint64_t v) {
-    hal_putc('0'); hal_putc('x');
+    hal_putc('0');
+    hal_putc('x');
     for (int i = 60; i >= 0; i -= 4) {
         unsigned n = (v >> i) & 0xF;
         hal_putc(static_cast<char>(n < 10 ? '0' + n : 'A' + n - 10));
@@ -39,11 +43,9 @@ static char blocking_getc() {
 // pow10 table: pow10_table[i] = 10^i for i in [0, 44]
 // Used by Out_Real and In_Real without calling libm.
 static const double pow10_table[45] = {
-    1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,
-    1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19,
-    1e20, 1e21, 1e22, 1e23, 1e24, 1e25, 1e26, 1e27, 1e28, 1e29,
-    1e30, 1e31, 1e32, 1e33, 1e34, 1e35, 1e36, 1e37, 1e38, 1e39,
-    1e40, 1e41, 1e42, 1e43, 1e44,
+    1e0,  1e1,  1e2,  1e3,  1e4,  1e5,  1e6,  1e7,  1e8,  1e9,  1e10, 1e11, 1e12, 1e13, 1e14,
+    1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22, 1e23, 1e24, 1e25, 1e26, 1e27, 1e28, 1e29,
+    1e30, 1e31, 1e32, 1e33, 1e34, 1e35, 1e36, 1e37, 1e38, 1e39, 1e40, 1e41, 1e42, 1e43, 1e44,
 };
 
 extern "C" {
@@ -57,21 +59,27 @@ extern "C" {
 void* memcpy(void* dst, const void* src, size_t n) {
     auto* d = static_cast<uint8_t*>(dst);
     auto* s = static_cast<const uint8_t*>(src);
-    for (size_t i = 0; i < n; ++i) d[i] = s[i];
+    for (size_t i = 0; i < n; ++i)
+        d[i] = s[i];
     return dst;
 }
 
 void* memmove(void* dst, const void* src, size_t n) {
     auto* d = static_cast<uint8_t*>(dst);
     auto* s = static_cast<const uint8_t*>(src);
-    if (d < s) for (size_t i = 0; i < n; ++i) d[i] = s[i];
-    else       for (size_t i = n; i > 0; --i) d[i - 1] = s[i - 1];
+    if (d < s)
+        for (size_t i = 0; i < n; ++i)
+            d[i] = s[i];
+    else
+        for (size_t i = n; i > 0; --i)
+            d[i - 1] = s[i - 1];
     return dst;
 }
 
 void* memset(void* dst, int c, size_t n) {
     auto* d = static_cast<uint8_t*>(dst);
-    for (size_t i = 0; i < n; ++i) d[i] = static_cast<uint8_t>(c);
+    for (size_t i = 0; i < n; ++i)
+        d[i] = static_cast<uint8_t>(c);
     return dst;
 }
 
@@ -79,13 +87,15 @@ void* memset(void* dst, int c, size_t n) {
 // lowers to a library call. Values beyond ±2^52 (±2^23 for float) are
 // already integral; NaN and infinities pass through unchanged.
 double floor(double x) {
-    if (!(x > -4503599627370496.0 && x < 4503599627370496.0)) return x;
+    if (!(x > -4503599627370496.0 && x < 4503599627370496.0))
+        return x;
     double t = static_cast<double>(static_cast<int64_t>(x));
     return t > x ? t - 1.0 : t;
 }
 
 float floorf(float x) {
-    if (!(x > -8388608.0f && x < 8388608.0f)) return x;
+    if (!(x > -8388608.0f && x < 8388608.0f))
+        return x;
     float t = static_cast<float>(static_cast<int32_t>(x));
     return t > x ? t - 1.0f : t;
 }
@@ -95,7 +105,8 @@ float floorf(float x) {
 // ---------------------------------------------------------------------------
 
 void Out_String(const char* s) {
-    if (s) bare_puts(s);
+    if (s)
+        bare_puts(s);
 }
 
 void Out_Char(char c) {
@@ -108,12 +119,11 @@ void Out_Ln() {
 
 void Out_Int(int64_t n, int64_t w) {
     char buf[21]; // INT64_MIN needs 20 digits + sign
-    int  len = 0;
+    int len = 0;
     bool neg = (n < 0);
 
     // Handle INT64_MIN safely via unsigned arithmetic
-    uint64_t u = neg ? static_cast<uint64_t>(-(n + 1)) + 1u
-                     : static_cast<uint64_t>(n);
+    uint64_t u = neg ? static_cast<uint64_t>(-(n + 1)) + 1u : static_cast<uint64_t>(n);
 
     if (u == 0) {
         buf[len++] = '0';
@@ -122,57 +132,80 @@ void Out_Int(int64_t n, int64_t w) {
             buf[len++] = static_cast<char>('0' + u % 10);
             u /= 10;
         }
-        if (neg) buf[len++] = '-';
+        if (neg)
+            buf[len++] = '-';
     }
 
     // Reverse
     for (int i = 0, j = len - 1; i < j; ++i, --j) {
-        char t = buf[i]; buf[i] = buf[j]; buf[j] = t;
+        char t = buf[i];
+        buf[i] = buf[j];
+        buf[j] = t;
     }
 
     // Left-pad with spaces to width w
-    for (int64_t i = len; i < w; ++i) hal_putc(' ');
-    for (int i = 0; i < len; ++i) hal_putc(buf[i]);
+    for (int64_t i = len; i < w; ++i)
+        hal_putc(' ');
+    for (int i = 0; i < len; ++i)
+        hal_putc(buf[i]);
 }
 
 // Out_Real(x, w): format as D.DDDDDDEsEE (7 significant digits, Oberon style).
 void Out_Real(double x, int64_t w) {
     // Build the formatted string into a local buffer, then pad + emit.
     char buf[32];
-    int  blen = 0;
+    int blen = 0;
 
-    auto emit = [&](char c) { if (blen < 31) buf[blen++] = c; };
+    auto emit = [&](char c) {
+        if (blen < 31)
+            buf[blen++] = c;
+    };
 
     // Handle special cases via bit patterns
     uint64_t bits = 0;
     __builtin_memcpy(&bits, &x, 8);
-    uint64_t exp_bits  = (bits >> 52) & 0x7FF;
+    uint64_t exp_bits = (bits >> 52) & 0x7FF;
     uint64_t mant_bits = bits & ((1ULL << 52) - 1);
-    bool     sign      = (bits >> 63) != 0;
+    bool sign = (bits >> 63) != 0;
 
     if (exp_bits == 0x7FF) {
         // NaN or Infinity
-        if (sign) emit('-');
-        if (mant_bits != 0) { emit('N'); emit('a'); emit('N'); }
-        else                { emit('I'); emit('n'); emit('f'); }
+        if (sign)
+            emit('-');
+        if (mant_bits != 0) {
+            emit('N');
+            emit('a');
+            emit('N');
+        } else {
+            emit('I');
+            emit('n');
+            emit('f');
+        }
         goto pad_and_emit;
     }
 
     {
-        if (sign) { emit('-'); x = -x; }
+        if (sign) {
+            emit('-');
+            x = -x;
+        }
 
         if (x == 0.0) {
             // 0.000000E+00
-            emit('0'); emit('.');
-            for (int i = 0; i < 6; ++i) emit('0');
-            emit('E'); emit('+'); emit('0'); emit('0');
+            emit('0');
+            emit('.');
+            for (int i = 0; i < 6; ++i)
+                emit('0');
+            emit('E');
+            emit('+');
+            emit('0');
+            emit('0');
             goto pad_and_emit;
         }
 
         // Compute decimal exponent: log10(x) ≈ (binary_exp * 30103) / 100000
         int bin_exp = static_cast<int>(exp_bits) - 1023;
-        int dec_exp = static_cast<int>(
-            (static_cast<int64_t>(bin_exp) * 30103) / 100000);
+        int dec_exp = static_cast<int>((static_cast<int64_t>(bin_exp) * 30103) / 100000);
 
         // Scale x into [1.0, 10.0)
         double scaled = x;
@@ -183,24 +216,39 @@ void Out_Real(double x, int64_t w) {
         }
 
         // Adjust by at most ±1 if scaling overshot
-        if (scaled >= 10.0) { scaled /= 10.0; ++dec_exp; }
-        if (scaled < 1.0 && scaled > 0.0) { scaled *= 10.0; --dec_exp; }
+        if (scaled >= 10.0) {
+            scaled /= 10.0;
+            ++dec_exp;
+        }
+        if (scaled < 1.0 && scaled > 0.0) {
+            scaled *= 10.0;
+            --dec_exp;
+        }
 
         // Extract 7 digits
         char digits[8];
         for (int i = 0; i < 7; ++i) {
             int d = static_cast<int>(scaled);
-            if (d < 0) d = 0;
-            if (d > 9) d = 9;
+            if (d < 0)
+                d = 0;
+            if (d > 9)
+                d = 9;
             digits[i] = static_cast<char>('0' + d);
             scaled = (scaled - static_cast<double>(d)) * 10.0;
         }
 
         // Format: D.DDDDDDEsEE
-        emit(digits[0]); emit('.');
-        for (int i = 1; i < 7; ++i) emit(digits[i]);
+        emit(digits[0]);
+        emit('.');
+        for (int i = 1; i < 7; ++i)
+            emit(digits[i]);
         emit('E');
-        if (dec_exp >= 0) emit('+'); else { emit('-'); dec_exp = -dec_exp; }
+        if (dec_exp >= 0)
+            emit('+');
+        else {
+            emit('-');
+            dec_exp = -dec_exp;
+        }
         if (dec_exp < 10) {
             emit('0');
             emit(static_cast<char>('0' + dec_exp));
@@ -211,8 +259,10 @@ void Out_Real(double x, int64_t w) {
     }
 
 pad_and_emit:
-    for (int64_t i = blen; i < w; ++i) hal_putc(' ');
-    for (int i = 0; i < blen; ++i) hal_putc(buf[i]);
+    for (int64_t i = blen; i < w; ++i)
+        hal_putc(' ');
+    for (int i = 0; i < blen; ++i)
+        hal_putc(buf[i]);
 }
 
 // ---------------------------------------------------------------------------
@@ -222,17 +272,22 @@ pad_and_emit:
 void In_Char(char* c) {
     // Skip whitespace, return first non-whitespace character.
     char ch;
-    do { ch = blocking_getc(); } while (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r');
+    do {
+        ch = blocking_getc();
+    } while (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r');
     *c = ch;
 }
 
 void In_Int(int64_t* n) {
     // Skip whitespace
     char ch;
-    do { ch = blocking_getc(); } while (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r');
+    do {
+        ch = blocking_getc();
+    } while (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r');
 
     bool neg = (ch == '-');
-    if (ch == '-' || ch == '+') ch = blocking_getc();
+    if (ch == '-' || ch == '+')
+        ch = blocking_getc();
 
     int64_t val = 0;
     while (ch >= '0' && ch <= '9') {
@@ -245,10 +300,13 @@ void In_Int(int64_t* n) {
 void In_Real(double* x) {
     // Skip whitespace
     char ch;
-    do { ch = blocking_getc(); } while (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r');
+    do {
+        ch = blocking_getc();
+    } while (ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r');
 
     bool neg = (ch == '-');
-    if (ch == '-' || ch == '+') ch = blocking_getc();
+    if (ch == '-' || ch == '+')
+        ch = blocking_getc();
 
     // Integer part
     double val = 0.0;
@@ -272,15 +330,18 @@ void In_Real(double* x) {
     if (ch == 'E' || ch == 'e') {
         ch = blocking_getc();
         bool eneg = (ch == '-');
-        if (ch == '-' || ch == '+') ch = blocking_getc();
+        if (ch == '-' || ch == '+')
+            ch = blocking_getc();
         int exp = 0;
         while (ch >= '0' && ch <= '9') {
             exp = exp * 10 + (ch - '0');
             ch = blocking_getc();
         }
         if (exp < 45) {
-            if (eneg) val /= pow10_table[exp];
-            else      val *= pow10_table[exp];
+            if (eneg)
+                val /= pow10_table[exp];
+            else
+                val *= pow10_table[exp];
         }
     }
 
@@ -305,7 +366,7 @@ void In_Real(double* x) {
 // 16 MiB: Project Oberon allocates all texts, viewers, fonts and file buffers
 // here and never frees them (Kernel's collector is not used).
 static uint8_t heap[16 << 20]; // zeroed by boot stub (BSS)
-static size_t  heap_ptr = 0;
+static size_t heap_ptr = 0;
 
 // Kernel.Mod's own dummy free-list heap (Kernel.Init/Mark/Scan) is carved out
 // of the tail of this same array, with Oberon_NEW's bump limit capped below
@@ -317,10 +378,11 @@ static size_t  heap_ptr = 0;
 // never misinterpret an Oberon_NEW object; the collector is also disabled
 // (Oberon.GC), since it would not know about Oberon_NEW objects at all.
 static constexpr size_t KERNEL_HEAP_RESERVE = 64 * 1024;
-static constexpr size_t OBERON_NEW_LIMIT    = sizeof(heap) - KERNEL_HEAP_RESERVE;
+static constexpr size_t OBERON_NEW_LIMIT = sizeof(heap) - KERNEL_HEAP_RESERVE;
 
 void* Oberon_NEW(int64_t size) {
-    if (size <= 0) size = 1;
+    if (size <= 0)
+        size = 1;
     size_t aligned = (static_cast<size_t>(size) + 15u) & ~15u;
     if (heap_ptr + aligned > OBERON_NEW_LIMIT) {
         bare_puts("Oberon runtime: out of memory\n");
@@ -335,7 +397,11 @@ void* Oberon_NEW(int64_t size) {
 // HAL.MemLimit(); heapOrg := HAL.HeapOrigin()). Shared (not per-platform)
 // because correctness depends on being defined relative to the exact same
 // static array Oberon_NEW uses above.
-int64_t HAL_HeapOrigin() { return reinterpret_cast<int64_t>(heap + OBERON_NEW_LIMIT); }
-int64_t HAL_MemLimit()   { return reinterpret_cast<int64_t>(heap + sizeof(heap)); }
+int64_t HAL_HeapOrigin() {
+    return reinterpret_cast<int64_t>(heap + OBERON_NEW_LIMIT);
+}
+int64_t HAL_MemLimit() {
+    return reinterpret_cast<int64_t>(heap + sizeof(heap));
+}
 
 } // extern "C"

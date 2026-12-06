@@ -10,12 +10,12 @@
 #include "compat_stdint.hpp"
 #include "platform/hal.hpp"
 
-static constexpr int WORDS = FB_W / 32;   // FB_W, FB_H: platform/hal.hpp
+static constexpr int WORDS = FB_W / 32; // FB_W, FB_H: platform/hal.hpp
 
-alignas(16) static uint32_t shadow_fb[FB_H][WORDS];   // 96 KiB, zeroed BSS
-static uint32_t drawn[FB_H][WORDS];                    // last expanded words
-static bool     drawn_valid = false;
-static uint32_t byte_pixels[256][8];                   // byte → 8 XRGB pixels
+alignas(16) static uint32_t shadow_fb[FB_H][WORDS]; // 96 KiB, zeroed BSS
+static uint32_t drawn[FB_H][WORDS];                 // last expanded words
+static bool drawn_valid = false;
+static uint32_t byte_pixels[256][8]; // byte → 8 XRGB pixels
 
 extern "C" int64_t HAL_FramebufferBase() {
     return reinterpret_cast<int64_t>(&shadow_fb[0][0]);
@@ -30,12 +30,14 @@ extern "C" void fb_expand_xrgb(uint32_t* dst) {
         uint32_t* line = dst + static_cast<int64_t>(FB_H - 1 - row) * FB_W;
         for (int w = 0; w < WORDS; ++w) {
             uint32_t word = shadow_fb[row][w];
-            if (drawn_valid && word == drawn[row][w]) continue;
+            if (drawn_valid && word == drawn[row][w])
+                continue;
             drawn[row][w] = word;
             uint32_t* px = line + w * 32;
             for (int byte = 0; byte < 4; ++byte, px += 8) {
                 const uint32_t* pat = byte_pixels[(word >> (8 * byte)) & 0xFF];
-                for (int k = 0; k < 8; ++k) px[k] = pat[k];
+                for (int k = 0; k < 8; ++k)
+                    px[k] = pat[k];
             }
         }
     }

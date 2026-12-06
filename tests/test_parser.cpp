@@ -5,7 +5,7 @@
 
 // Helper: parse a complete module from a string
 static Module parseModule(std::string_view src) {
-    Lexer  lex(src, "<test>");
+    Lexer lex(src, "<test>");
     Parser p(lex);
     return p.parseModule();
 }
@@ -59,7 +59,7 @@ TEST_CASE("Parser: import with alias", "[parser]") {
     auto m = parseModule("MODULE M; IMPORT O := Out; END M.");
     REQUIRE(m.imports.size() == 1);
     CHECK(m.imports[0].alias == "O");
-    CHECK(m.imports[0].name  == "Out");
+    CHECK(m.imports[0].name == "Out");
 }
 
 // -----------------------------------------------------------------------
@@ -68,7 +68,7 @@ TEST_CASE("Parser: import with alias", "[parser]") {
 TEST_CASE("Parser: integer constant", "[parser]") {
     auto m = parseModule("MODULE M; CONST N = 42; END M.");
     REQUIRE(m.decls.consts.size() == 1);
-    CHECK(m.decls.consts[0].name     == "N");
+    CHECK(m.decls.consts[0].name == "N");
     CHECK(m.decls.consts[0].exported == false);
     auto* lit = dynamic_cast<IntLitExpr*>(m.decls.consts[0].value.get());
     REQUIRE(lit != nullptr);
@@ -102,7 +102,7 @@ TEST_CASE("Parser: real constant", "[parser]") {
 TEST_CASE("Parser: boolean constants", "[parser]") {
     auto m = parseModule("MODULE M; CONST T = TRUE; F = FALSE; END M.");
     REQUIRE(m.decls.consts.size() == 2);
-    CHECK(dynamic_cast<TrueExpr*>(m.decls.consts[0].value.get())  != nullptr);
+    CHECK(dynamic_cast<TrueExpr*>(m.decls.consts[0].value.get()) != nullptr);
     CHECK(dynamic_cast<FalseExpr*>(m.decls.consts[1].value.get()) != nullptr);
 }
 
@@ -142,8 +142,7 @@ TEST_CASE("Parser: pointer type", "[parser]") {
 }
 
 TEST_CASE("Parser: record type with fields", "[parser]") {
-    auto m = parseModule(
-        "MODULE M; TYPE R = RECORD x, y: INTEGER; z: REAL END; END M.");
+    auto m = parseModule("MODULE M; TYPE R = RECORD x, y: INTEGER; z: REAL END; END M.");
     auto* rt = dynamic_cast<RecordTypeExpr*>(m.decls.types[0].type.get());
     REQUIRE(rt != nullptr);
     REQUIRE(rt->fields.size() == 2);
@@ -152,16 +151,14 @@ TEST_CASE("Parser: record type with fields", "[parser]") {
 }
 
 TEST_CASE("Parser: record with base type", "[parser]") {
-    auto m = parseModule(
-        "MODULE M; TYPE R = RECORD (Base) x: INTEGER END; END M.");
+    auto m = parseModule("MODULE M; TYPE R = RECORD (Base) x: INTEGER END; END M.");
     auto* rt = dynamic_cast<RecordTypeExpr*>(m.decls.types[0].type.get());
     REQUIRE(rt != nullptr);
     CHECK(rt->baseIdent == "Base");
 }
 
 TEST_CASE("Parser: procedure type", "[parser]") {
-    auto m = parseModule(
-        "MODULE M; TYPE F = PROCEDURE (x: INTEGER): BOOLEAN; END M.");
+    auto m = parseModule("MODULE M; TYPE F = PROCEDURE (x: INTEGER): BOOLEAN; END M.");
     auto* pt = dynamic_cast<ProcedureTypeExpr*>(m.decls.types[0].type.get());
     REQUIRE(pt != nullptr);
     REQUIRE(pt->params.has_value());
@@ -194,8 +191,7 @@ TEST_CASE("Parser: exported variable", "[parser]") {
 // Procedure declarations
 // -----------------------------------------------------------------------
 TEST_CASE("Parser: empty procedure", "[parser]") {
-    auto m = parseModule(
-        "MODULE M; PROCEDURE P; END P; END M.");
+    auto m = parseModule("MODULE M; PROCEDURE P; END P; END M.");
     REQUIRE(m.decls.procs.size() == 1);
     CHECK(m.decls.procs[0]->name == "P");
     CHECK(m.decls.procs[0]->body.empty());
@@ -217,26 +213,24 @@ TEST_CASE("Parser: procedure with parameters", "[parser]") {
 }
 
 TEST_CASE("Parser: VAR parameter", "[parser]") {
-    auto m = parseModule(
-        "MODULE M; PROCEDURE Inc(VAR x: INTEGER); BEGIN x := x + 1 END Inc; END M.");
+    auto m =
+        parseModule("MODULE M; PROCEDURE Inc(VAR x: INTEGER); BEGIN x := x + 1 END Inc; END M.");
     auto& p = *m.decls.procs[0];
     REQUIRE(p.params.has_value());
     CHECK(p.params->sections[0].isVar == true);
 }
 
 TEST_CASE("Parser: exported procedure", "[parser]") {
-    auto m = parseModule(
-        "MODULE M; PROCEDURE Hello*; END Hello; END M.");
+    auto m = parseModule("MODULE M; PROCEDURE Hello*; END Hello; END M.");
     CHECK(m.decls.procs[0]->exported == true);
 }
 
 TEST_CASE("Parser: nested procedure", "[parser]") {
-    auto m = parseModule(
-        "MODULE M; "
-        "PROCEDURE Outer; "
-        "  PROCEDURE Inner; END Inner; "
-        "END Outer; "
-        "END M.");
+    auto m = parseModule("MODULE M; "
+                         "PROCEDURE Outer; "
+                         "  PROCEDURE Inner; END Inner; "
+                         "END Outer; "
+                         "END M.");
     REQUIRE(m.decls.procs.size() == 1);
     CHECK(m.decls.procs[0]->name == "Outer");
     CHECK(m.decls.procs[0]->procs.size() == 1);
@@ -279,11 +273,11 @@ TEST_CASE("Parser: relational operators", "[parser]") {
         REQUIRE(bin != nullptr);
         CHECK(bin->op == expected);
     };
-    check("=",  BinaryOp::Eq);
-    check("#",  BinaryOp::Neq);
-    check("<",  BinaryOp::Lt);
+    check("=", BinaryOp::Eq);
+    check("#", BinaryOp::Neq);
+    check("<", BinaryOp::Lt);
     check("<=", BinaryOp::Leq);
-    check(">",  BinaryOp::Gt);
+    check(">", BinaryOp::Gt);
     check(">=", BinaryOp::Geq);
 }
 
@@ -297,7 +291,8 @@ TEST_CASE("Parser: set expression", "[parser]") {
     auto* s = dynamic_cast<SetExpr*>(m.decls.consts[0].value.get());
     REQUIRE(s != nullptr);
     CHECK(s->elements.size() == 3);
-    for (auto& e : s->elements) CHECK(e.hi == nullptr);
+    for (auto& e : s->elements)
+        CHECK(e.hi == nullptr);
 }
 
 TEST_CASE("Parser: set range expression", "[parser]") {
@@ -336,8 +331,7 @@ TEST_CASE("Parser: procedure call without args", "[parser]") {
 }
 
 TEST_CASE("Parser: procedure call with args", "[parser]") {
-    auto m = parseModule(
-        "MODULE M; IMPORT Out; BEGIN Out.Int(42, 0) END M.");
+    auto m = parseModule("MODULE M; IMPORT Out; BEGIN Out.Int(42, 0) END M.");
     REQUIRE(m.body.size() == 1);
     auto* c = dynamic_cast<ProcCallStmt*>(m.body[0].get());
     REQUIRE(c != nullptr);
@@ -346,8 +340,7 @@ TEST_CASE("Parser: procedure call with args", "[parser]") {
 }
 
 TEST_CASE("Parser: IF statement", "[parser]") {
-    auto m = parseModule(
-        "MODULE M; VAR x: INTEGER; BEGIN IF x > 0 THEN x := 1 END END M.");
+    auto m = parseModule("MODULE M; VAR x: INTEGER; BEGIN IF x > 0 THEN x := 1 END END M.");
     auto* s = dynamic_cast<IfStmt*>(m.body[0].get());
     REQUIRE(s != nullptr);
     CHECK(s->branches.size() == 1);
@@ -355,14 +348,13 @@ TEST_CASE("Parser: IF statement", "[parser]") {
 }
 
 TEST_CASE("Parser: IF-ELSIF-ELSE statement", "[parser]") {
-    auto m = parseModule(
-        "MODULE M; VAR x: INTEGER; "
-        "BEGIN "
-        "  IF x < 0 THEN x := -1 "
-        "  ELSIF x > 0 THEN x := 1 "
-        "  ELSE x := 0 "
-        "  END "
-        "END M.");
+    auto m = parseModule("MODULE M; VAR x: INTEGER; "
+                         "BEGIN "
+                         "  IF x < 0 THEN x := -1 "
+                         "  ELSIF x > 0 THEN x := 1 "
+                         "  ELSE x := 0 "
+                         "  END "
+                         "END M.");
     auto* s = dynamic_cast<IfStmt*>(m.body[0].get());
     REQUIRE(s != nullptr);
     CHECK(s->branches.size() == 2);
@@ -371,39 +363,35 @@ TEST_CASE("Parser: IF-ELSIF-ELSE statement", "[parser]") {
 }
 
 TEST_CASE("Parser: WHILE statement", "[parser]") {
-    auto m = parseModule(
-        "MODULE M; VAR i: INTEGER; "
-        "BEGIN WHILE i > 0 DO i := i - 1 END END M.");
+    auto m = parseModule("MODULE M; VAR i: INTEGER; "
+                         "BEGIN WHILE i > 0 DO i := i - 1 END END M.");
     auto* s = dynamic_cast<WhileStmt*>(m.body[0].get());
     REQUIRE(s != nullptr);
     CHECK(s->branches.size() == 1);
 }
 
 TEST_CASE("Parser: WHILE with ELSIF", "[parser]") {
-    auto m = parseModule(
-        "MODULE M; VAR n: INTEGER; "
-        "BEGIN "
-        "  WHILE n > 5 DO n := n - 1 "
-        "  ELSIF n > 0 DO n := 0 "
-        "  END "
-        "END M.");
+    auto m = parseModule("MODULE M; VAR n: INTEGER; "
+                         "BEGIN "
+                         "  WHILE n > 5 DO n := n - 1 "
+                         "  ELSIF n > 0 DO n := 0 "
+                         "  END "
+                         "END M.");
     auto* s = dynamic_cast<WhileStmt*>(m.body[0].get());
     REQUIRE(s != nullptr);
     CHECK(s->branches.size() == 2);
 }
 
 TEST_CASE("Parser: REPEAT-UNTIL statement", "[parser]") {
-    auto m = parseModule(
-        "MODULE M; VAR n: INTEGER; "
-        "BEGIN REPEAT n := n - 1 UNTIL n = 0 END M.");
+    auto m = parseModule("MODULE M; VAR n: INTEGER; "
+                         "BEGIN REPEAT n := n - 1 UNTIL n = 0 END M.");
     auto* s = dynamic_cast<RepeatStmt*>(m.body[0].get());
     REQUIRE(s != nullptr);
 }
 
 TEST_CASE("Parser: FOR statement", "[parser]") {
-    auto m = parseModule(
-        "MODULE M; VAR i: INTEGER; "
-        "BEGIN FOR i := 0 TO 9 DO i := i END END M.");
+    auto m = parseModule("MODULE M; VAR i: INTEGER; "
+                         "BEGIN FOR i := 0 TO 9 DO i := i END END M.");
     auto* s = dynamic_cast<ForStmt*>(m.body[0].get());
     REQUIRE(s != nullptr);
     CHECK(s->var == "i");
@@ -411,24 +399,22 @@ TEST_CASE("Parser: FOR statement", "[parser]") {
 }
 
 TEST_CASE("Parser: FOR statement with BY", "[parser]") {
-    auto m = parseModule(
-        "MODULE M; VAR i: INTEGER; "
-        "BEGIN FOR i := 10 TO 0 BY -2 DO i := i END END M.");
+    auto m = parseModule("MODULE M; VAR i: INTEGER; "
+                         "BEGIN FOR i := 10 TO 0 BY -2 DO i := i END END M.");
     auto* s = dynamic_cast<ForStmt*>(m.body[0].get());
     REQUIRE(s != nullptr);
     CHECK(s->by != nullptr);
 }
 
 TEST_CASE("Parser: CASE statement", "[parser]") {
-    auto m = parseModule(
-        "MODULE M; VAR n: INTEGER; "
-        "BEGIN "
-        "  CASE n OF "
-        "    1: n := 10 "
-        "  | 2, 3: n := 20 "
-        "  | 4..9: n := 30 "
-        "  END "
-        "END M.");
+    auto m = parseModule("MODULE M; VAR n: INTEGER; "
+                         "BEGIN "
+                         "  CASE n OF "
+                         "    1: n := 10 "
+                         "  | 2, 3: n := 20 "
+                         "  | 4..9: n := 30 "
+                         "  END "
+                         "END M.");
     auto* s = dynamic_cast<CaseStmt*>(m.body[0].get());
     REQUIRE(s != nullptr);
     CHECK(s->arms.size() == 3);
@@ -440,9 +426,8 @@ TEST_CASE("Parser: CASE statement", "[parser]") {
 }
 
 TEST_CASE("Parser: empty CASE arm", "[parser]") {
-    auto m = parseModule(
-        "MODULE M; VAR n: INTEGER; "
-        "BEGIN CASE n OF 1: n := 1 | END END M.");
+    auto m = parseModule("MODULE M; VAR n: INTEGER; "
+                         "BEGIN CASE n OF 1: n := 1 | END END M.");
     auto* s = dynamic_cast<CaseStmt*>(m.body[0].get());
     REQUIRE(s != nullptr);
     CHECK(s->arms.size() == 2);
@@ -453,18 +438,16 @@ TEST_CASE("Parser: empty CASE arm", "[parser]") {
 // Designators
 // -----------------------------------------------------------------------
 TEST_CASE("Parser: qualified identifier", "[parser]") {
-    auto m = parseModule(
-        "MODULE M; IMPORT Out; BEGIN Out.Ln END M.");
+    auto m = parseModule("MODULE M; IMPORT Out; BEGIN Out.Ln END M.");
     auto* c = dynamic_cast<ProcCallStmt*>(m.body[0].get());
     REQUIRE(c != nullptr);
     CHECK(c->desig->module == "Out");
-    CHECK(c->desig->ident  == "Ln");
+    CHECK(c->desig->ident == "Ln");
 }
 
 TEST_CASE("Parser: array index selector", "[parser]") {
-    auto m = parseModule(
-        "MODULE M; VAR a: ARRAY 5 OF INTEGER; "
-        "BEGIN a[2] := 0 END M.");
+    auto m = parseModule("MODULE M; VAR a: ARRAY 5 OF INTEGER; "
+                         "BEGIN a[2] := 0 END M.");
     auto* a = dynamic_cast<AssignStmt*>(m.body[0].get());
     REQUIRE(a != nullptr);
     REQUIRE(!a->target->selectors.empty());
@@ -472,11 +455,10 @@ TEST_CASE("Parser: array index selector", "[parser]") {
 }
 
 TEST_CASE("Parser: pointer dereference selector", "[parser]") {
-    auto m = parseModule(
-        "MODULE M; "
-        "TYPE Node = POINTER TO RECORD v: INTEGER END; "
-        "VAR p: Node; "
-        "BEGIN p^.v := 1 END M.");
+    auto m = parseModule("MODULE M; "
+                         "TYPE Node = POINTER TO RECORD v: INTEGER END; "
+                         "VAR p: Node; "
+                         "BEGIN p^.v := 1 END M.");
     auto* a = dynamic_cast<AssignStmt*>(m.body[0].get());
     REQUIRE(a != nullptr);
     REQUIRE(a->target->selectors.size() == 2);
@@ -488,25 +470,23 @@ TEST_CASE("Parser: qualified ident r.x parsed as qualident (module=r, ident=x)",
     // Per grammar: qualident = [ident "."] ident, so r.x is NOT a selector —
     // it's a two-part qualified name.  The semantic phase decides if r is a
     // module name or a record variable.
-    auto m = parseModule(
-        "MODULE M; "
-        "TYPE R = RECORD x: INTEGER END; "
-        "VAR r: R; "
-        "BEGIN r.x := 0 END M.");
+    auto m = parseModule("MODULE M; "
+                         "TYPE R = RECORD x: INTEGER END; "
+                         "VAR r: R; "
+                         "BEGIN r.x := 0 END M.");
     auto* a = dynamic_cast<AssignStmt*>(m.body[0].get());
     REQUIRE(a != nullptr);
     CHECK(a->target->module == "r");
-    CHECK(a->target->ident  == "x");
+    CHECK(a->target->ident == "x");
     CHECK(a->target->selectors.empty());
 }
 
 TEST_CASE("Parser: field selector via pointer dereference p^.x", "[parser]") {
     // p^.x is unambiguous: qualident=p, DerefSelector, FieldSelector(x)
-    auto m = parseModule(
-        "MODULE M; "
-        "TYPE Node = POINTER TO RECORD x: INTEGER END; "
-        "VAR p: Node; "
-        "BEGIN p^.x := 7 END M.");
+    auto m = parseModule("MODULE M; "
+                         "TYPE Node = POINTER TO RECORD x: INTEGER END; "
+                         "VAR p: Node; "
+                         "BEGIN p^.x := 7 END M.");
     auto* a = dynamic_cast<AssignStmt*>(m.body[0].get());
     REQUIRE(a != nullptr);
     CHECK(a->target->module.empty());
@@ -521,15 +501,13 @@ TEST_CASE("Parser: field selector via pointer dereference p^.x", "[parser]") {
 // Statement sequences
 // -----------------------------------------------------------------------
 TEST_CASE("Parser: multiple statements separated by semicolons", "[parser]") {
-    auto m = parseModule(
-        "MODULE M; VAR x, y: INTEGER; "
-        "BEGIN x := 1; y := 2; x := x + y END M.");
+    auto m = parseModule("MODULE M; VAR x, y: INTEGER; "
+                         "BEGIN x := 1; y := 2; x := x + y END M.");
     CHECK(m.body.size() == 3);
 }
 
 TEST_CASE("Parser: trailing semicolon before END is allowed (empty stmt)", "[parser]") {
-    auto m = parseModule(
-        "MODULE M; VAR x: INTEGER; BEGIN x := 1; END M.");
+    auto m = parseModule("MODULE M; VAR x: INTEGER; BEGIN x := 1; END M.");
     // The trailing ; creates a null (empty) statement which is filtered out
     CHECK(m.body.size() == 1);
 }
@@ -576,7 +554,7 @@ TEST_CASE("Parser: MathUtils module with exported Add procedure", "[parser][impo
 
     REQUIRE(m.decls.procs.size() == 1);
     const auto& add = *m.decls.procs[0];
-    CHECK(add.name     == "Add");
+    CHECK(add.name == "Add");
     CHECK(add.exported == true);
 
     // Parameters: one section with (a, b: INTEGER)
@@ -616,7 +594,7 @@ END Main.
 
     // Import
     REQUIRE(m.imports.size() == 1);
-    CHECK(m.imports[0].name  == "MathUtils");
+    CHECK(m.imports[0].name == "MathUtils");
     CHECK(m.imports[0].alias.empty());
 
     // VAR result: INTEGER
@@ -636,7 +614,7 @@ END Main.
     auto* call = dynamic_cast<DesignatorExpr*>(assign->value.get());
     REQUIRE(call != nullptr);
     CHECK(call->desig->module == "MathUtils");
-    CHECK(call->desig->ident  == "Add");
+    CHECK(call->desig->ident == "Add");
     REQUIRE(call->args.has_value());
     REQUIRE(call->args->size() == 2);
 
@@ -667,7 +645,7 @@ END Main.
     // Import alias
     REQUIRE(m.imports.size() == 1);
     CHECK(m.imports[0].alias == "Math");
-    CHECK(m.imports[0].name  == "MathUtils");
+    CHECK(m.imports[0].name == "MathUtils");
 
     // Body uses the alias as the module qualifier
     REQUIRE(m.body.size() == 1);
@@ -677,7 +655,7 @@ END Main.
     auto* call = dynamic_cast<DesignatorExpr*>(assign->value.get());
     REQUIRE(call != nullptr);
     CHECK(call->desig->module == "Math");
-    CHECK(call->desig->ident  == "Add");
+    CHECK(call->desig->ident == "Add");
     REQUIRE(call->args.has_value());
     CHECK(call->args->size() == 2);
 }
