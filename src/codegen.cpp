@@ -787,6 +787,20 @@ void CodeGen::loadModuleInterface(const std::string& alias,
         formals_[fn]      = std::move(fs);
         procRetTypes_[fn] = retOT;
         extFuncs_[alias + "_" + pd->name] = fn;
+
+        // Register as "alias_Name" too, as declareProcs does for the module's
+        // own procedures, so the procedure can be used as a value
+        // (f := Mod.Proc) and not only called.
+        std::string symKey = alias + "_" + pd->name;
+        if (!lookupSym(symKey)) {
+            auto procTy = std::make_shared<OberonType>();
+            procTy->kind = TypeKind::Procedure;
+            Symbol sym;
+            sym.type = procTy;
+            sym.llvmVal = fn;
+            sym.isConst = true;
+            addSym(symKey, std::move(sym));
+        }
     }
 
     // Declare each exported variable as an external LLVM global.

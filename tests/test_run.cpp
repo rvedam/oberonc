@@ -30,9 +30,12 @@
 #include <cstdlib>
 #include <filesystem>
 #include <fstream>
+#include <initializer_list>
+#include <span>
 #include <stdexcept>
 #include <string>
 #include <system_error>
+#include <vector>
 
 // mkdtemp (POSIX): <stdlib.h> per the standard, but macOS only declares it
 // in <unistd.h> under strict -std=c++20.
@@ -87,26 +90,53 @@ const std::filesystem::path& scratchDir() {
     return dir.path();
 }
 
+// Compiles one module to `objPath`. Imports are looked up in `modulePaths`.
+// With `initOnly`, the module body becomes <Name>_init() instead of
+// oberon_main(), as for an imported module. Throws on a compile error.
+void compileModule(const std::string& src, bool int32, bool initOnly,
+                   std::span<const std::string> modulePaths, const std::string& objPath) {
+    Lexer lex(src, "<test>");
+    Parser parser(lex);
+    Module mod = parser.parseModule();
+    CodeGen cg(mod.name);
+    cg.setModulePaths(modulePaths);
+    cg.setModuleInitOnly(initOnly);
+    cg.setInt32(int32);
+    cg.generate(mod);
+    cg.writeObject(objPath);
+}
+
 // Compiles and runs `src` (feeding it `input` on stdin); returns its stdout,
-// or "COMPILE ERROR: …".
-std::string run(const std::string& src, bool int32, const std::string& input = "") {
+// or "COMPILE ERROR: …". `libs` are the sources of modules `src` imports.
+// Each is saved as <Name>.Mod, where the compiler finds its interface, then
+// compiled on its own and linked in, as the oberonc driver does.
+std::string run(const std::string& src, bool int32, const std::string& input = "",
+                std::initializer_list<std::string> libs = {}) {
     static int counter = 0;
     std::string stem =
         (scratchDir() / ("prog" + std::to_string(counter++) + (int32 ? "_32" : "_64"))).string();
+    std::filesystem::path modDir = stem + "_mods";
+    std::vector<std::string> objs{stem + ".o"};
     try {
-        Lexer lex(src, "<test>");
-        Parser parser(lex);
-        Module mod = parser.parseModule();
-        CodeGen cg(mod.name);
-        cg.setModulePaths(std::array<std::string, 1>{TEST_MODULE_DIR});
-        cg.setInt32(int32);
-        cg.generate(mod);
-        cg.writeObject(stem + ".o");
+        std::filesystem::create_directories(modDir);
+        std::vector<std::string> libNames;
+        for (const std::string& lib : libs) {
+            Lexer lex(lib, "<test lib>");
+            Parser parser(lex);
+            libNames.push_back(parser.parseModule().name);
+            std::ofstream(modDir / (libNames.back() + ".Mod")) << lib;
+        }
+        const std::array<std::string, 2> paths{modDir.string(), TEST_MODULE_DIR};
+        compileModule(src, int32, false, paths, objs[0]);
+        size_t i = 0;
+        for (const std::string& lib : libs) {
+            objs.push_back((modDir / (libNames[i++] + ".o")).string());
+            compileModule(lib, int32, true, paths, objs.back());
+        }
     } catch (const std::runtime_error& e) {
         return std::string("COMPILE ERROR: ") + e.what();
     }
     // Link exactly as the oberonc driver does.
-    const std::array objs{stem + ".o"};
     if (std::system(linkCommand(objs, OBERON_RUNTIME_LIB, stem).c_str()) != 0)
         return "LINK ERROR";
 
@@ -457,4 +487,35 @@ BEGIN NEW(p); q := p; Show(ORD(p));
   p := NIL; Out.Int(ORD(p), 2); Out.Ln
 END T.)";
     CHECK(run(src, false) == "addr same field0 0\n");
+}
+
+TEST_CASE("Run: an imported module's constants, types, variables and procedures", "[run][import]") {
+    const char* lib = R"(MODULE L; IMPORT Out;
+CONST Max* = 10; Twice* = Max * 2;
+TYPE Point* = RECORD x*, y*: INTEGER END;
+  List* = POINTER TO Node; Node* = RECORD val*: INTEGER; next*: List END;
+  BinOp* = PROCEDURE (a, b: INTEGER): INTEGER;
+VAR count*: INTEGER; origin*: Point; buf*: ARRAY Max OF CHAR;
+PROCEDURE Add*(a, b: INTEGER): INTEGER; BEGIN INC(count); RETURN a + b END Add;
+PROCEDURE Move*(VAR p: Point; dx: INTEGER); BEGIN p.x := p.x + dx; INC(count) END Move;
+PROCEDURE Push*(VAR l: List; v: INTEGER);
+  VAR n: List; BEGIN NEW(n); n.val := v; n.next := l; l := n END Push;
+PROCEDURE Show*(s: ARRAY OF CHAR); BEGIN Out.String(s) END Show;
+BEGIN count := 100; origin.x := 3; origin.y := 4; buf := "lib"
+END L.)";
+    const char* src = R"(MODULE T; IMPORT Out, L;
+VAR p: L.Point; l: L.List; f: L.BinOp; a: ARRAY L.Max OF INTEGER; s: INTEGER;
+BEGIN
+  Out.Int(L.Max, 0); Out.Int(L.Twice, 3); Out.Int(LEN(a), 3);
+  Out.Int(L.count, 4); Out.Int(L.origin.x + L.origin.y, 2);
+  L.Show(" "); L.Show(L.buf);
+  Out.Int(L.Add(2, 3), 2);
+  p := L.origin; L.Move(p, 10); Out.Int(p.x, 3); Out.Int(L.origin.x, 2);
+  l := NIL; L.Push(l, 1); L.Push(l, 2); s := 0;
+  WHILE l # NIL DO s := s * 10 + l.val; l := l.next END; Out.Int(s, 3);
+  f := L.Add; Out.Int(f(40, 2), 3);
+  L.count := L.count + 1000; Out.Int(L.count, 5); Out.Ln
+END T.)";
+    for (bool w : {false, true})
+        CHECK(run(src, w, "", {lib}) == "10 20 10 100 7 lib 5 13 3 21 42 1103\n");
 }
