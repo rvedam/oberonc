@@ -159,10 +159,10 @@ device.** QEMU `virt`, Pi 3, Pi 4 and Pi 5 are all aarch64 with different
 UARTs, timers and load addresses, so nothing device-specific may live in
 the architecture layer.
 
-Per architecture (`runtime/platform/<arch>/`; `arm32` later covers ARMv6
+Per architecture (`runtime/arch/<arch>/`; `arm32` later covers ARMv6
 and ARMv7 with a CPU-variant switch):
 
-- `io.hpp`: `mmio_read32/write32` (and 8/16), memory barriers (`dmb` on
+- `arch_io.hpp`: `mmio_read32/write32` (and 8/16), memory barriers (`dmb` on
   ARMv7+/ARMv8; the CP15 barrier operations on ARMv6), port I/O on x86.
 - `map_mmio(phys, size)`: maps a device region (uncached, never executable)
   and returns its CPU address. Physical addresses are `uint64_t` everywhere,
@@ -170,7 +170,8 @@ and ARMv7 with a CPU-variant switch):
   identity-mapped low memory of today's boards is one implementation, not an
   assumption drivers may make.
 - Cache maintenance for DMA buffers: clean before a device reads, invalidate
-  before the CPU reads.
+  before the CPU reads (`arch_cache_clean`, `arch_cache_invalidate`), and
+  `arch_virt_to_phys`.
 - Exceptions, and later an interrupt-controller interface (BCM2835's own,
   BCM2836/7's local controller, the GIC-400 on Pi 4/5); polling until then.
 
@@ -205,6 +206,21 @@ Per board (`runtime/board/<board>/`):
 The existing per-arch `hal.cpp` files are split along this rule: CPU-level
 parts stay, device code (UART, timer, display) moves to the boards.
 
+As built in phase 1 (`runtime/hw/hw.hpp`):
+
+- `hw_find(compatible, index)` returns a `HwDevice` (device-tree
+  `compatible` name, MMIO or I/O-port space, base, size, input clock, DMA
+  bus) from the board's `board_hw_devices()` table (`hw/hw_static.cpp`);
+  `hw_map(dev)` gives its CPU address.
+- `map_mmio(phys, size)` (`hw/identity_map.cpp`) accepts only ranges inside
+  one of the board's identity-mapped device windows (`board_mmio_windows()`);
+  an architecture that maps on demand replaces that file.
+- `DmaBus{bus_base, phys_base, size, coherent}`, with `dma_bus_address`,
+  `dma_alloc` (a static pool) and `dma_sync_for_device`/`dma_sync_for_cpu`
+  (`hw/dma.cpp`). ramfb hands fw_cfg only bus addresses.
+- Drivers take their addresses and clocks from the description: `pl011`
+  and `ns16550` derive their baud divisors from the UART clock.
+
 ### Build selection
 
 - `KERNEL_BOARD` (CMake cache variable) chooses the board, defaulting from
@@ -214,7 +230,7 @@ parts stay, device code (UART, timer, display) moves to the boards.
   on real hardware.
 - At run time, probing picks among the linked drivers, so one image works
   with and without a given device (e.g. x86 with or without a virtio-tablet).
-- A future `KERNEL_ARCH=arm32` adds `platform/arm32/` and the `rpi1` board;
+- A future `KERNEL_ARCH=arm32` adds `arch/arm32/` and the `rpi1` board;
   no existing layer changes.
 
 ## Testing

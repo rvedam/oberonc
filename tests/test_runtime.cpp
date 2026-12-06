@@ -16,8 +16,9 @@
 
 #include <catch2/catch_test_macros.hpp>
 #include "drivers/driver.hpp"
-#include "input/input.hpp"
 #include "hal.hpp"
+#include "hw/hw.hpp"
+#include "input/input.hpp"
 
 #include <algorithm>
 #include <array>
@@ -31,6 +32,7 @@
 #include <iterator>
 #include <stdexcept>
 #include <string>
+#include <utility>
 #include <system_error>
 #include <vector>
 
@@ -83,6 +85,30 @@ std::vector<const InputDriver*> boardDrivers{&serial_keyboard_driver};
 
 InputDriverTable board_input_drivers() {
     return {boardDrivers.data(), static_cast<unsigned>(boardDrivers.size())};
+}
+
+// The board's hardware description and the architecture's address and
+// cache services, as the hw/ tests set them.
+namespace {
+std::vector<HwDevice> boardDevices;
+std::vector<MmioWindow> boardWindows;
+std::vector<std::pair<const void*, uint64_t>> cacheCleans, cacheInvalidates;
+} // namespace
+
+HwDeviceTable board_hw_devices() {
+    return {boardDevices.data(), static_cast<unsigned>(boardDevices.size())};
+}
+MmioWindowTable board_mmio_windows() {
+    return {boardWindows.data(), static_cast<unsigned>(boardWindows.size())};
+}
+uint64_t arch_virt_to_phys(const void* cpu) {
+    return reinterpret_cast<uintptr_t>(cpu);
+}
+void arch_cache_clean(const void* cpu, uint64_t size) {
+    cacheCleans.emplace_back(cpu, size);
+}
+void arch_cache_invalidate(const void* cpu, uint64_t size) {
+    cacheInvalidates.emplace_back(cpu, size);
 }
 
 namespace {
@@ -434,6 +460,122 @@ TEST_CASE("Input: only drivers that probe and initialise are polled", "[runtime]
 // Command prefix that runs tools/mkpodisk.py.
 std::string mkpodisk() {
     return std::string("\"") + MKPODISK_PYTHON + "\" \"" + MKPODISK_SCRIPT + "\"";
+}
+
+// ---------------------------------------------------------------------------
+// Platform services: hardware description, map_mmio, DMA buses
+// ---------------------------------------------------------------------------
+
+TEST_CASE("Hw: hw_find picks the index-th compatible device", "[runtime][hw]") {
+    boardDevices = {
+        {"arm,pl011", HwSpace::Mmio, 0x1000, 0x1000, 24000000, nullptr},
+        {"qemu,fw-cfg-mmio", HwSpace::Mmio, 0x3000, 0x18, 0, nullptr},
+        {"arm,pl011", HwSpace::Mmio, 0x2000, 0x1000, 48000000, nullptr},
+    };
+    const HwDevice* first = hw_find("arm,pl011");
+    const HwDevice* second = hw_find("arm,pl011", 1);
+    REQUIRE(first != nullptr);
+    REQUIRE(second != nullptr);
+    CHECK(first->base == 0x1000);
+    CHECK(second->base == 0x2000);
+    CHECK(second->clock_hz == 48000000);
+    CHECK(hw_find("arm,pl011", 2) == nullptr);
+    CHECK(hw_find("arm,pl01") == nullptr); // whole names only
+    CHECK(hw_find("arm,pl0111") == nullptr);
+    CHECK(hw_find("virtio,mmio") == nullptr);
+    boardDevices.clear();
+}
+
+TEST_CASE("Hw: map_mmio maps only ranges inside one device window", "[runtime][hw]") {
+    boardWindows = {{0x09000000, 0x01000000}, {0xC0000000, 0x40000000}};
+    CHECK(map_mmio(0x09000000, 0x1000) == 0x09000000);
+    CHECK(map_mmio(0x09FFF000, 0x1000) == 0x09FFF000);   // ends at the window's end
+    CHECK(map_mmio(0x09FFF000, 0x1001) == 0);            // runs past it
+    CHECK(map_mmio(0x08FFF000, 0x2000) == 0);            // starts before it
+    CHECK(map_mmio(0x40000000, 0x1000) == 0);            // RAM, not a device window
+    CHECK(map_mmio(0x09000000, 0) == 0);                 // empty range
+    CHECK(map_mmio(0xFFFFFFFFFFFFF000ULL, 0x2000) == 0); // wraps around
+    CHECK(map_mmio(0xFFFFF000, 0x1000) == 0xFFFFF000);   // last page below 4 GiB
+
+    boardDevices = {{"ns16550a", HwSpace::IoPort, 0x3F8, 8, 1843200, nullptr},
+                    {"arm,pl011", HwSpace::Mmio, 0x09000000, 0x1000, 0, nullptr},
+                    {"outside", HwSpace::Mmio, 0x50000000, 0x1000, 0, nullptr}};
+    CHECK(hw_map(boardDevices[0]) == 0x3F8); // an I/O port is its own address
+    CHECK(hw_map(boardDevices[1]) == 0x09000000);
+    CHECK(hw_map(boardDevices[2]) == 0);
+    boardDevices.clear();
+    boardWindows.clear();
+}
+
+TEST_CASE("Hw: dma_bus_address applies the bus offset and its reach", "[runtime][hw]") {
+    alignas(64) static uint8_t buf[256];
+    uint64_t phys = reinterpret_cast<uintptr_t>(buf);
+    uint64_t bus = 0;
+
+    // Identity bus covering everything (QEMU, the PC).
+    DmaBus identity = {"system", 0, 0, ~uint64_t(0), true};
+    REQUIRE(dma_bus_address(identity, buf, sizeof buf, &bus));
+    CHECK(bus == phys);
+
+    // An alias, as BCM2835 peripherals see RAM at 0xC0000000 + phys.
+    DmaBus alias = {"vc", 0xC0000000, phys - 64, 4096, false};
+    REQUIRE(dma_bus_address(alias, buf + 16, 32, &bus));
+    CHECK(bus == 0xC0000000 + 64 + 16);
+
+    // Out of reach: starting below the window, ending past it, empty.
+    DmaBus narrow = {"narrow", 0x1000, phys + 16, 128, true};
+    CHECK_FALSE(dma_bus_address(narrow, buf, 32, &bus));
+    CHECK_FALSE(dma_bus_address(narrow, buf + 16, 129, &bus));
+    CHECK(dma_bus_address(narrow, buf + 16, 128, &bus));
+    CHECK(bus == 0x1000);
+    CHECK_FALSE(dma_bus_address(narrow, buf + 16, 0, &bus));
+}
+
+TEST_CASE("Hw: dma_alloc returns aligned, zeroed, reachable memory", "[runtime][hw]") {
+    DmaBus identity = {"system", 0, 0, ~uint64_t(0), true};
+    DmaBuffer a{}, b{};
+    REQUIRE(dma_alloc(identity, 100, 64, &a));
+    REQUIRE(dma_alloc(identity, 4096, 4096, &b));
+    CHECK(reinterpret_cast<uintptr_t>(a.cpu) % 64 == 0);
+    CHECK(reinterpret_cast<uintptr_t>(b.cpu) % 4096 == 0);
+    CHECK(a.bus == reinterpret_cast<uintptr_t>(a.cpu));
+    CHECK(a.size == 100);
+    // Separate, and zeroed.
+    CHECK(static_cast<uint8_t*>(a.cpu) + 100 <= static_cast<uint8_t*>(b.cpu));
+    auto* p = static_cast<uint8_t*>(b.cpu);
+    CHECK(std::all_of(p, p + 4096, [](uint8_t x) { return x == 0; }));
+    std::memset(b.cpu, 0xAA, 4096); // a device may write it; it stays ours
+
+    // Too large for the pool, or a bad alignment: refused, nothing used up.
+    DmaBuffer c{};
+    CHECK_FALSE(dma_alloc(identity, 2 * 1024 * 1024, 8, &c));
+    CHECK_FALSE(dma_alloc(identity, 16, 3, &c));
+    CHECK_FALSE(dma_alloc(identity, 16, 0, &c));
+    CHECK_FALSE(dma_alloc(identity, 0, 8, &c));
+    // A bus that cannot reach the pool: refused.
+    DmaBus none = {"none", 0, 0, 4096, true};
+    CHECK_FALSE(dma_alloc(none, 16, 8, &c));
+    REQUIRE(dma_alloc(identity, 16, 8, &c));
+    CHECK(static_cast<uint8_t*>(c.cpu) >= p + 4096);
+}
+
+TEST_CASE("Hw: DMA syncs maintain caches only on non-coherent buses", "[runtime][hw]") {
+    static uint8_t buf[64];
+    cacheCleans.clear();
+    cacheInvalidates.clear();
+    DmaBus coherent = {"coherent", 0, 0, ~uint64_t(0), true};
+    dma_sync_for_device(coherent, buf, sizeof buf);
+    dma_sync_for_cpu(coherent, buf, sizeof buf);
+    CHECK(cacheCleans.empty());
+    CHECK(cacheInvalidates.empty());
+
+    DmaBus noncoherent = {"vc", 0xC0000000, 0, ~uint64_t(0) >> 2, false};
+    dma_sync_for_device(noncoherent, buf, sizeof buf);
+    dma_sync_for_cpu(noncoherent, buf + 8, 16);
+    REQUIRE(cacheCleans.size() == 1);
+    REQUIRE(cacheInvalidates.size() == 1);
+    CHECK(cacheCleans[0] == std::make_pair(static_cast<const void*>(buf), uint64_t(64)));
+    CHECK(cacheInvalidates[0] == std::make_pair(static_cast<const void*>(buf + 8), uint64_t(16)));
 }
 
 TEST_CASE("Runtime: mkpodisk.py images read back as FileDir/Files.Mod expect", "[runtime][disk]") {

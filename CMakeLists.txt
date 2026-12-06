@@ -164,7 +164,8 @@ target_compile_definitions(oberonc_codegen_tests PRIVATE
 
 # ---- Test executable (runtime host tests — no LLVM) -----------------------
 # The bare-metal runtime's board-independent parts (input core, serial
-# keyboard bridge, RAM disk, frame buffer), compiled for the host;
+# keyboard bridge, RAM disk, frame buffer, hardware description, DMA),
+# compiled for the host;
 # tests/test_runtime.cpp fakes the rest of the kernel (HAL, board tables).
 find_package(Python3 COMPONENTS Interpreter)   # tools/mkpodisk.py
 add_executable(oberonc_runtime_tests
@@ -173,6 +174,9 @@ add_executable(oberonc_runtime_tests
     runtime/drivers/serial_keyboard.cpp
     runtime/storage/ramdisk.cpp
     runtime/framebuffer.cpp
+    runtime/hw/hw_static.cpp
+    runtime/hw/identity_map.cpp
+    runtime/hw/dma.cpp
 )
 target_include_directories(oberonc_runtime_tests PRIVATE runtime)
 target_link_libraries(oberonc_runtime_tests PRIVATE Catch2::Catch2WithMain oberonc_warnings)
@@ -452,6 +456,9 @@ else()
         runtime/input/input_core.cpp
         runtime/drivers/serial_keyboard.cpp
         runtime/storage/ramdisk.cpp
+        runtime/hw/hw_static.cpp
+        runtime/hw/identity_map.cpp
+        runtime/hw/dma.cpp
         runtime/arch/${BARE_ARCH}/cpu.cpp
         ${BOARD_SOURCES})
     set(BARE_RUNTIME_OBJS "")

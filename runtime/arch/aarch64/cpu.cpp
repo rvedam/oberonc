@@ -3,6 +3,7 @@
 
 #include "arch/arch.hpp"
 #include "hal.hpp"
+#include "hw/hw.hpp"
 
 void arch_init() {
 #ifdef __aarch64__
@@ -13,6 +14,50 @@ void arch_init() {
     cpacr |= (3UL << 20);
     asm volatile("msr cpacr_el1, %0" : : "r"(cpacr));
     asm volatile("isb");
+#endif
+}
+
+// The MMU maps memory one-to-one (the board's _page_table).
+uint64_t arch_virt_to_phys(const void* cpu) {
+    return reinterpret_cast<uintptr_t>(cpu);
+}
+
+#ifdef __aarch64__
+// Smallest data-cache line, from CTR_EL0.DminLine (log2 of words).
+static uint64_t dcache_line() {
+    uint64_t ctr;
+    asm volatile("mrs %0, ctr_el0" : "=r"(ctr));
+    return uint64_t(4) << ((ctr >> 16) & 0xF);
+}
+#endif
+
+// Writes dirty lines of [cpu, cpu + size) back to memory (DC CVAC).
+void arch_cache_clean(const void* cpu, uint64_t size) {
+#ifdef __aarch64__
+    uint64_t line = dcache_line();
+    uintptr_t p = reinterpret_cast<uintptr_t>(cpu) & ~(line - 1);
+    for (uintptr_t end = reinterpret_cast<uintptr_t>(cpu) + size; p < end; p += line)
+        asm volatile("dc cvac, %0" : : "r"(p) : "memory");
+    asm volatile("dsb sy" ::: "memory");
+#else
+    (void)cpu;
+    (void)size;
+#endif
+}
+
+// Drops cached lines of [cpu, cpu + size) so the next reads see memory
+// (DC CIVAC: clean and invalidate, so no unrelated dirty data in a shared
+// line is lost).
+void arch_cache_invalidate(const void* cpu, uint64_t size) {
+#ifdef __aarch64__
+    uint64_t line = dcache_line();
+    uintptr_t p = reinterpret_cast<uintptr_t>(cpu) & ~(line - 1);
+    for (uintptr_t end = reinterpret_cast<uintptr_t>(cpu) + size; p < end; p += line)
+        asm volatile("dc civac, %0" : : "r"(p) : "memory");
+    asm volatile("dsb sy" ::: "memory");
+#else
+    (void)cpu;
+    (void)size;
 #endif
 }
 

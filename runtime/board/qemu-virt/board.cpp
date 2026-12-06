@@ -12,13 +12,46 @@
 #include "drivers/driver.hpp"
 #include "drivers/uart/pl011.hpp"
 #include "hal.hpp"
+#include "hw/hw.hpp"
 
-static constexpr Pl011 uart = {0x09000000UL, 24000000};
-static constexpr uintptr_t FW_CFG_BASE = 0x09020000UL;
+// ---------------------------------------------------------------------------
+// Hardware description (QEMU hw/arm/virt.c)
+// ---------------------------------------------------------------------------
+
+// Devices DMA with physical addresses, coherently, to all RAM.
+static constexpr DmaBus system_bus = {"system", 0, 0, 0x100000000ULL, true};
+
+static const HwDevice devices[] = {
+    {"arm,pl011", HwSpace::Mmio, 0x09000000, 0x1000, 24000000, nullptr},
+    {"qemu,fw-cfg-mmio", HwSpace::Mmio, 0x09020000, 0x18, 0, &system_bus},
+};
+
+HwDeviceTable board_hw_devices() {
+    return {devices, sizeof devices / sizeof devices[0]};
+}
+
+// memory_map.S: the first GiB is device memory.
+static const MmioWindow mmio_windows[] = {{0x00000000, 0x40000000}};
+
+MmioWindowTable board_mmio_windows() {
+    return {mmio_windows, sizeof mmio_windows / sizeof mmio_windows[0]};
+}
+
+// ---------------------------------------------------------------------------
+// Board set-up, console, timer, display, input
+// ---------------------------------------------------------------------------
+
+static Pl011 uart;
 
 void board_init() {
+    // Without the console there is nowhere to report a failure: stop.
+    const HwDevice* u = hw_find("arm,pl011");
+    if (u == nullptr || (uart.base = hw_map(*u)) == 0)
+        hal_halt();
+    uart.clock_hz = u->clock_hz;
     pl011_init(uart, 38400);
-    ramfb_init(FW_CFG_BASE);
+    if (const HwDevice* fw_cfg = hw_find("qemu,fw-cfg-mmio"))
+        ramfb_init(*fw_cfg);
 }
 
 void hal_putc(char c) {

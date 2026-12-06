@@ -12,9 +12,32 @@
 #include "drivers/driver.hpp"
 #include "drivers/uart/ns16550.hpp"
 #include "hal.hpp"
+#include "hw/hw.hpp"
 
-static constexpr Ns16550Port com1 = {0x3F8};
-static constexpr uintptr_t VGA_TEXT_BUFFER = 0xB8000;
+// ---------------------------------------------------------------------------
+// Hardware description (the fixed ISA devices; PCI devices are found by
+// scanning, in phase 3 by the PCI bus driver)
+// ---------------------------------------------------------------------------
+
+static const HwDevice devices[] = {
+    {"ns16550a", HwSpace::IoPort, 0x3F8, 8, 1843200, nullptr},
+    {"pc,vga-text", HwSpace::Mmio, 0xB8000, 80 * 25 * 2, 0, nullptr},
+    {"qemu,bochs-vbe-dispi", HwSpace::IoPort, 0x1CE, 2, 0, nullptr},
+};
+
+HwDeviceTable board_hw_devices() {
+    return {devices, sizeof devices / sizeof devices[0]};
+}
+
+// boot.S identity-maps the first 4 GiB; devices live in the legacy video
+// window and the PCI hole below 4 GiB.
+static const MmioWindow mmio_windows[] = {{0x000A0000, 0x00060000}, {0xC0000000, 0x40000000}};
+
+MmioWindowTable board_mmio_windows() {
+    return {mmio_windows, sizeof mmio_windows / sizeof mmio_windows[0]};
+}
+
+static Ns16550Port com1;
 
 // ---------------------------------------------------------------------------
 // PCI config-space access (CAM I/O mechanism, ports 0xCF8 / 0xCFC)
@@ -105,11 +128,20 @@ static void serial_put_hex32(uint32_t v) {
 }
 
 void board_init() {
+    // Without the console there is nowhere to report a failure: stop.
+    const HwDevice* u = hw_find("ns16550a");
+    if (u == nullptr)
+        hal_halt();
+    com1 = {static_cast<uint16_t>(hw_map(*u)), u->clock_hz};
     ns16550_init(com1, 38400);
-    vga_text_init(VGA_TEXT_BUFFER);
+    if (const HwDevice* vga = hw_find("pc,vga-text"))
+        vga_text_init(hw_map(*vga));
     timer_init();
-    uint32_t lfb = bochs_vbe_present() ? pci_find_bar0(0x1234, 0x1111) : 0;
-    if (lfb != 0 && bochs_vbe_init(lfb)) {
+    const HwDevice* vbe = hw_find("qemu,bochs-vbe-dispi");
+    uint16_t vbe_port = vbe ? static_cast<uint16_t>(hw_map(*vbe)) : 0;
+    uint32_t lfb = vbe && bochs_vbe_present(vbe_port) ? pci_find_bar0(0x1234, 0x1111) : 0;
+    uintptr_t lfb_cpu = lfb ? map_mmio(lfb, uint64_t(FB_W) * FB_H * 4) : 0;
+    if (lfb_cpu != 0 && bochs_vbe_init(vbe_port, lfb_cpu)) {
         serial_puts("[VBE:");
         serial_put_hex32(lfb);
         serial_puts("]\n");

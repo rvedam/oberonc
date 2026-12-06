@@ -4,10 +4,9 @@
 
 #include "arch_io.hpp"
 
-static constexpr uint32_t BASE_BAUD = 115200; // 1.8432 MHz / 16
-
 void ns16550_init(const Ns16550Port& u, uint32_t baud) {
-    uint16_t div = static_cast<uint16_t>(BASE_BAUD / baud);
+    // Divisor = clock / (16 × baud), e.g. 1.8432 MHz at 38400 baud: 3.
+    uint16_t div = static_cast<uint16_t>(u.clock_hz / (16 * baud));
     outb(u.port + 1, 0x00);              // disable interrupts
     outb(u.port + 3, 0x80);              // DLAB on: divisor registers
     outb(u.port + 0, div & 0xFF);        // divisor low byte

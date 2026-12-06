@@ -9,26 +9,26 @@
 #include "arch_io.hpp"
 #include "hal.hpp"
 
-static constexpr uint16_t VBE_IDX = 0x1CE;
-static constexpr uint16_t VBE_DATA = 0x1CF;
+static uint16_t vbe_port; // index register; data at +1
 
 static inline void vbe_write(uint16_t idx, uint16_t val) {
-    outw(VBE_IDX, idx);
-    outw(VBE_DATA, val);
+    outw(vbe_port, idx);
+    outw(vbe_port + 1, val);
 }
 static inline uint16_t vbe_read(uint16_t idx) {
-    outw(VBE_IDX, idx);
-    return inw(VBE_DATA);
+    outw(vbe_port, idx);
+    return inw(vbe_port + 1);
 }
 
 static uint32_t* vbe_lfb = nullptr; // null until a mode is set
 
-bool bochs_vbe_present() {
+bool bochs_vbe_present(uint16_t port) {
+    vbe_port = port;
     return (vbe_read(0x0) & 0xFFF0) == 0xB0C0; // ID tag 0xB0C0..0xB0C5
 }
 
-bool bochs_vbe_init(uintptr_t lfb) {
-    if (!bochs_vbe_present())
+bool bochs_vbe_init(uint16_t port, uintptr_t lfb) {
+    if (!bochs_vbe_present(port))
         return false;
     vbe_write(0x4, 0x0);  // disable VBE
     vbe_write(0x1, FB_W); // XRES

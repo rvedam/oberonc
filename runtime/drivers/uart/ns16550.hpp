@@ -6,7 +6,8 @@
 #include "compat_stdint.hpp"
 
 struct Ns16550Port {
-    uint16_t port; // base I/O port
+    uint16_t port;     // base I/O port
+    uint32_t clock_hz; // input clock (PC: 1.8432 MHz)
 };
 
 void ns16550_init(const Ns16550Port& u, uint32_t baud);

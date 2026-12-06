@@ -643,17 +643,17 @@ Bugs the new tests found (fixed 2026-10-18):
 
 Measured 2026-12-06 on macOS (Apple clang, `xcrun llvm-profdata`/`llvm-cov`), unit tests only: 84.6% of lines overall; `parser.cpp` 92%, `codegen.cpp` 89%, `codegen_gen.cpp` 81%, `lexer.cpp` 61% (still a gap), `po_devices.cpp` and `framebuffer.cpp` 100%.
 
-### 2. Mouse input — 📋 TODO (design agreed 2026-12-06)
+### 2. Mouse input — 🚧 IN PROGRESS (design agreed 2026-12-06; phase 1 done)
 
 `HAL_Mouse` in `runtime/po_devices.cpp` always returns x=512, y=384, keys=0, so nothing on the desktop can be clicked.
 
 Architecture, decisions and test plan: `input-drivers-plan.md`. Input goes through a layered driver architecture (input core → driver interface → device-class drivers → transports → platform services), so virtio drivers for QEMU/VMs and bare-metal drivers for real boards (the long-term target is a Raspberry Pi 1 B+, item 10) implement the same interfaces. Keyboard input is designed in from the start; the mouse is implemented first.
 
-- [ ] Phase 1: CPU/board split of the `hal.cpp` files (`KERNEL_BOARD`: `qemu-virt`, `pc`), `map_mmio`, bus/DMA and hardware-description interfaces (static tables), input core split out of `po_devices.cpp`, `InputDriver` interface, serial keyboard bridge as the first driver; no behaviour change
+- [x] Phase 1: CPU/board split of the `hal.cpp` files (`KERNEL_BOARD`: `qemu-virt`, `pc`), `map_mmio`, bus/DMA and hardware-description interfaces (static tables), input core split out of `po_devices.cpp`, `InputDriver` interface, serial keyboard bridge as the first driver; no behaviour change
 - [ ] Phase 2: virtio-input over virtio-mmio on aarch64; smoke test with an injected drag
 - [ ] Phase 3: PCI enumeration + virtio-pci on x86_64; the same smoke test
 - [ ] Phase 4 (optional): keyboard through virtio-input, serial bridge as fallback
-- [ ] Keep the display flush throttle (moves into the input core)
+- [x] Keep the display flush throttle (moves into the input core)
 
 ### 3. `Modules.Load` for statically linked modules — 📋 TODO
 

@@ -32,7 +32,7 @@ cmake -B build -DENABLE_ASAN=ON && cmake --build build -j$(nproc)
 # build/coverage/<pid>.profraw (merge with llvm-profdata, report with llvm-cov)
 cmake -B build -DENABLE_COVERAGE=ON && cmake --build build -j$(nproc)
 
-# Host unit tests for the bare-metal runtime (input core, serial keyboard, RAM disk, framebuffer, mkpodisk)
+# Host unit tests for the bare-metal runtime (input core, serial keyboard, RAM disk, framebuffer, hardware description and DMA, mkpodisk)
 ./build/oberonc_runtime_tests
 
 # Tests for the clang-format pre-commit hook
@@ -86,6 +86,7 @@ The `runtime/` directory contains a bare-metal runtime that replaces `liboberon_
 | `runtime/arch/x86_64/boot.S` | Multiboot2/PVH entry, 32→64 mode switch, identity-maps the first 4 GiB with 2 MiB pages, 32-gate IDT |
 | `runtime/arch/aarch64/boot.S` | Drops from EL2→EL1, installs exception vectors, enables the MMU with the board's `_page_table`, zeroes BSS |
 | `runtime/board/<board>/` | Every device (`board/board.hpp`): `board.cmake` (arch, sources, QEMU args), `kernel.ld`, `board.cpp` (console, timer, display, input-driver table). Boards: `qemu-virt` (aarch64; PL011, generic timer, ramfb; `memory_map.S`, loads at 0x40080000), `pc` (x86_64; COM1 + VGA text, PIT-calibrated TSC, Bochs VBE; loads at 0x100000) |
+| `runtime/hw/` | Platform services (`hw/hw.hpp`): `hw_find` over the board's static device table, `map_mmio` (checked against the board's device windows), DMA buses (`DmaBus`, `dma_bus_address`, `dma_alloc`, cache syncs) |
 | `runtime/drivers/` | Reusable drivers: `uart/pl011`, `uart/ns16550`, `display/ramfb`, `display/bochs_vbe`, `display/vga_text`, and the input drivers |
 
 Boot sequence in both architectures: `_start` → `hal_init()` → `oberon_main()` → `hal_halt()`. The board comes from `-DKERNEL_BOARD=` (empty: `qemu-virt` for aarch64, `pc` for x86_64); adding a board means adding a `runtime/board/<board>/` directory.
