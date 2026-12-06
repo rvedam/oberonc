@@ -81,15 +81,14 @@ The `runtime/` directory contains a bare-metal runtime that replaces `liboberon_
 | `runtime/drivers/driver.hpp`, `runtime/drivers/serial_keyboard.cpp` | `InputDriver` interface (probe/init/poll); serial console → PS/2 keyboard bridge, the first driver |
 | `runtime/storage/ramdisk.cpp` | RAM-disk sectors (`HAL_ReadSector`/`HAL_WriteSector`) over the embedded file-system image |
 | `runtime/po_disk_image.S` + `tools/mkpodisk.py` | Builds a Project Oberon file-system image (font + System.Tool) and embeds it in `.data` |
-| `runtime/platform/hal.hpp` | HAL interface: `hal_init()`, `hal_putc()`, `hal_getc()`, `hal_halt()` |
-| `runtime/platform/x86_64/hal.cpp` | x86-64 HAL: VGA text buffer (0xB8000) + COM1 UART (0x3F8, 38400 baud 8N1) |
-| `runtime/platform/aarch64/hal.cpp` | AArch64 HAL: PL011 UART at 0x09000000 (QEMU `virt` machine, 38400 baud) |
-| `runtime/boot/x86_64/boot.S` | Multiboot2 header, 32→64 mode switch, identity-maps first 1 GiB with 2 MiB huge pages, zeroes BSS |
-| `runtime/boot/x86_64/kernel.ld` | Linker script: loads at 0x100000, `.multiboot2` first |
-| `runtime/boot/aarch64/boot.S` | Drops from EL2→EL1, installs exception vectors, enables the MMU (identity map), zeroes BSS |
-| `runtime/boot/aarch64/kernel.ld` | Linker script: loads at 0x40080000 |
+| `runtime/hal.hpp`, `runtime/hal_init.cpp` | HAL contract (each function names the layer that implements it); `hal_init` = `arch_init` → `board_init` → `input_init` |
+| `runtime/arch/<arch>/` | CPU only (`arch/arch.hpp`): `boot.S` (entry, CPU mode, MMU on, stack, BSS), `cpu.cpp` (FPU, `hal_halt`, exception report), `arch_io.hpp` (MMIO, barriers, port I/O, counters) |
+| `runtime/arch/x86_64/boot.S` | Multiboot2/PVH entry, 32→64 mode switch, identity-maps the first 4 GiB with 2 MiB pages, 32-gate IDT |
+| `runtime/arch/aarch64/boot.S` | Drops from EL2→EL1, installs exception vectors, enables the MMU with the board's `_page_table`, zeroes BSS |
+| `runtime/board/<board>/` | Every device (`board/board.hpp`): `board.cmake` (arch, sources, QEMU args), `kernel.ld`, `board.cpp` (console, timer, display, input-driver table). Boards: `qemu-virt` (aarch64; PL011, generic timer, ramfb; `memory_map.S`, loads at 0x40080000), `pc` (x86_64; COM1 + VGA text, PIT-calibrated TSC, Bochs VBE; loads at 0x100000) |
+| `runtime/drivers/` | Reusable drivers: `uart/pl011`, `uart/ns16550`, `display/ramfb`, `display/bochs_vbe`, `display/vga_text`, and the input drivers |
 
-Boot sequence in both architectures: `_start` → `hal_init()` → `oberon_main()` → `hal_halt()`.
+Boot sequence in both architectures: `_start` → `hal_init()` → `oberon_main()` → `hal_halt()`. The board comes from `-DKERNEL_BOARD=` (empty: `qemu-virt` for aarch64, `pc` for x86_64); adding a board means adding a `runtime/board/<board>/` directory.
 
 ### CMake targets
 
@@ -147,7 +146,7 @@ The quickest way is `./build_kernel.sh [-a aarch64] [-B <build dir>] --elf MyMod
 
 1. Compile the `.Mod` file to LLVM IR: `./build/oberonc --emit-llvm MyMod.Mod -o MyMod.ll` (dependency modules with `--init-only`)
 2. Assemble to an object with the build tree's `llc` (`BARE_LLC` in `CMakeCache.txt`): `llc --march=x86-64 -mtriple=x86_64-none-elf --filetype=obj MyMod.ll -o MyMod.o` (or `--march=aarch64 -mtriple=aarch64-none-elf`)
-3. Link with `ld.lld` (`BARE_LD`): `ld.lld -T runtime/boot/<arch>/kernel.ld build/boot.o MyMod.o build/liboberon_runtime_bare.a -o MyMod.elf` (`cmake --build build --target kernel_runtime` builds `boot.o` and the runtime archive). To make it a permanent target, extend `CMakeLists.txt` instead.
+3. Link with `ld.lld` (`BARE_LD`): `ld.lld -T runtime/board/<board>/kernel.ld build/boot.o MyMod.o build/liboberon_runtime_bare.a -o MyMod.elf` (`cmake --build build --target kernel_runtime` builds `boot.o` and the runtime archive). To make it a permanent target, extend `CMakeLists.txt` instead.
 4. Boot with QEMU as above.
 
  ## Build Quality

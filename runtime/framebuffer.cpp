@@ -8,9 +8,9 @@
 // fb_expand_xrgb, which redraws only the 32-pixel words that changed.
 
 #include "compat_stdint.hpp"
-#include "platform/hal.hpp"
+#include "hal.hpp"
 
-static constexpr int WORDS = FB_W / 32; // FB_W, FB_H: platform/hal.hpp
+static constexpr int WORDS = FB_W / 32; // FB_W, FB_H: hal.hpp
 
 alignas(16) static uint32_t shadow_fb[FB_H][WORDS]; // 96 KiB, zeroed BSS
 static uint32_t drawn[FB_H][WORDS];                 // last expanded words

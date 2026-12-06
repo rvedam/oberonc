@@ -8,7 +8,7 @@
 
 #include "drivers/driver.hpp"
 #include "input/input.hpp"
-#include "platform/hal.hpp"
+#include "hal.hpp"
 
 // Input.Mod's translation table (KTab): index = scan code, +80H when Shift
 // (or Ctrl) is held. Copied verbatim so the inverse mapping matches exactly.

@@ -41,7 +41,8 @@ _start:
     msr     vbar_el1, x0
     isb
 
-    /* Enable the MMU with an identity map (see _page_table below), so RAM is
+    /* Enable the MMU with the board's identity map (_page_table, defined by
+     * runtime/board/<board>/memory_map.S: the memory map is a board fact), so RAM is
      * Normal cacheable memory: unaligned accesses are allowed and the caches
      * work. With the MMU off every access is Device-nGnRnE.
      *   MAIR:  attr0 = 0x00 Device-nGnRnE, attr1 = 0xFF Normal write-back
@@ -124,21 +125,6 @@ _vectors:
     mrs     x3, far_el1
     bl      hal_exception
     b       .Lhalt
-
-/* -----------------------------------------------------------------------
- * Level-1 translation table: four 1 GiB identity-mapped blocks.
- *   0x00000000  Device, never executable (flash, UART, fw_cfg, PCIe MMIO)
- *   0x40000000+ Normal write-back, inner shareable (RAM on QEMU virt)
- * Block descriptor: bit 0 valid, bit 1 = 0 block, AttrIndx in [4:2],
- * SH in [9:8], AF bit 10, PXN bit 53, UXN bit 54.
- * ----------------------------------------------------------------------- */
-.section .data
-.balign 4096
-_page_table:
-    .quad 0x00000000 | (1 << 54) | (1 << 53) | (1 << 10) | (0 << 2) | 1
-    .quad 0x40000000 | (1 << 10) | (3 << 8) | (1 << 2) | 1
-    .quad 0x80000000 | (1 << 10) | (3 << 8) | (1 << 2) | 1
-    .quad 0xC0000000 | (1 << 10) | (3 << 8) | (1 << 2) | 1
 
 /* -----------------------------------------------------------------------
  * Stack (1 MiB; Project Oberon procedures keep 1 KiB sector buffers on the

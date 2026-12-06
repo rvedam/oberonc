@@ -273,6 +273,33 @@ else()
 endif()
 message(STATUS "Bare-metal kernel architecture: ${BARE_ARCH}")
 
+# ---- Bare-metal kernels: board -------------------------------------------------
+# The board supplies every device, the memory map and the linker script
+# (runtime/board/<board>/, described by its board.cmake). Empty means the
+# default board for KERNEL_ARCH, so switching KERNEL_ARCH switches the board.
+set(KERNEL_BOARD "" CACHE STRING
+    "Board for the bare-metal kernels (empty: qemu-virt for aarch64, pc for x86_64)")
+set_property(CACHE KERNEL_BOARD PROPERTY STRINGS "" qemu-virt pc)
+if(KERNEL_BOARD STREQUAL "")
+    if(BARE_ARCH STREQUAL "aarch64")
+        set(BARE_BOARD qemu-virt)
+    else()
+        set(BARE_BOARD pc)
+    endif()
+else()
+    set(BARE_BOARD "${KERNEL_BOARD}")
+endif()
+set(BARE_BOARD_DIR "${CMAKE_SOURCE_DIR}/runtime/board/${BARE_BOARD}")
+if(NOT EXISTS "${BARE_BOARD_DIR}/board.cmake")
+    message(FATAL_ERROR "Unknown KERNEL_BOARD '${BARE_BOARD}' (no ${BARE_BOARD_DIR}/board.cmake)")
+endif()
+include("${BARE_BOARD_DIR}/board.cmake")
+if(NOT BOARD_ARCH STREQUAL BARE_ARCH)
+    message(FATAL_ERROR "KERNEL_BOARD '${BARE_BOARD}' is a ${BOARD_ARCH} board, but "
+        "KERNEL_ARCH is ${BARE_ARCH}")
+endif()
+message(STATUS "Bare-metal kernel board: ${BARE_BOARD}")
+
 # ---- Bare-metal kernels: tools -------------------------------------------------
 # Each tool is a cache variable, so -DBARE_LD=/path/to/ld.lld etc. overrides it.
 # An override may also be a program name on PATH (-DBARE_LD=ld.lld-19); it is
@@ -384,17 +411,18 @@ else()
         set(BARE_LLC_MARCH "aarch64")
         set(BARE_ARCH_FLAGS "")
         set(QEMU_NAME      "qemu-system-aarch64")
-        set(QEMU_MACHINE   -M virt -cpu cortex-a57 -device ramfb)
     else()
         set(BARE_TRIPLE    "x86_64-none-elf")
         set(BARE_LLC_MARCH "x86-64")
         # No red zone: exception handlers run on the interrupted stack.
         set(BARE_ARCH_FLAGS -mno-red-zone)
         set(QEMU_NAME      "qemu-system-x86_64")
-        set(QEMU_MACHINE   -vga std)
     endif()
-    set(BARE_PLATFORM "${CMAKE_SOURCE_DIR}/runtime/platform/${BARE_ARCH}")
-    set(BARE_BOOT     "${CMAKE_SOURCE_DIR}/runtime/boot/${BARE_ARCH}")
+    set(QEMU_MACHINE ${BOARD_QEMU_ARGS})
+    set(BARE_ARCH_DIR "${CMAKE_SOURCE_DIR}/runtime/arch/${BARE_ARCH}")
+    set(BARE_LINKER_SCRIPT "${BARE_BOARD_DIR}/kernel.ld")
+    # build_kernel.sh links with the same script.
+    set(BARE_LINKER_SCRIPT "${BARE_LINKER_SCRIPT}" CACHE INTERNAL "Board linker script")
 
     # -nostdinc++ keeps the host's C++ library headers (macOS SDK libc++,
     # which needs OS thread APIs; or Linux libstdc++) out of the bare-metal
@@ -405,39 +433,46 @@ else()
         -std=c++20 -ffreestanding -nostdinc++ -O2 ${BARE_ARCH_FLAGS}
         -Wall -Wextra -Wpedantic
         -DOBERON_BARE_C_HEADERS
-        -I${CMAKE_SOURCE_DIR}/runtime)
-    # Rewritten only when the target triple changes, so switching KERNEL_ARCH
-    # in an existing build tree rebuilds every object instead of reusing the
-    # other architecture's.
+        -I${CMAKE_SOURCE_DIR}/runtime
+        -I${BARE_ARCH_DIR})
+    # Rewritten only when the target triple or the board changes, so
+    # switching KERNEL_ARCH or KERNEL_BOARD in an existing build tree
+    # rebuilds every object instead of reusing the other one's.
     set(BARE_ARCH_STAMP "${CMAKE_BINARY_DIR}/bare_arch.stamp")
-    file(CONFIGURE OUTPUT "${BARE_ARCH_STAMP}" CONTENT "${BARE_TRIPLE}\n")
-    set(BARE_HEADERS
-        ${CMAKE_SOURCE_DIR}/runtime/compat_stdint.hpp
-        ${CMAKE_SOURCE_DIR}/runtime/platform/hal.hpp
-        ${CMAKE_SOURCE_DIR}/runtime/input/input.hpp
-        ${CMAKE_SOURCE_DIR}/runtime/drivers/driver.hpp
-        ${BARE_ARCH_STAMP})
+    file(CONFIGURE OUTPUT "${BARE_ARCH_STAMP}" CONTENT "${BARE_TRIPLE} ${BARE_BOARD}\n")
+    file(GLOB_RECURSE BARE_HEADERS CONFIGURE_DEPENDS "${CMAKE_SOURCE_DIR}/runtime/*.hpp")
+    list(APPEND BARE_HEADERS ${BARE_ARCH_STAMP})
 
-    # Runtime library objects: <name>.o from runtime/<path>
+    # Runtime library: the shared sources, the architecture's CPU layer and
+    # the board's sources. Each runtime/<path>.cpp|.S → bare/<path>.o.
+    set(BARE_RUNTIME_SOURCES
+        runtime/oberon_runtime_bare.cpp
+        runtime/hal_init.cpp
+        runtime/framebuffer.cpp
+        runtime/input/input_core.cpp
+        runtime/drivers/serial_keyboard.cpp
+        runtime/storage/ramdisk.cpp
+        runtime/arch/${BARE_ARCH}/cpu.cpp
+        ${BOARD_SOURCES})
     set(BARE_RUNTIME_OBJS "")
-    foreach(pair
-            "oberon_runtime_bare:runtime/oberon_runtime_bare.cpp"
-            "hal:runtime/platform/${BARE_ARCH}/hal.cpp"
-            "framebuffer:runtime/framebuffer.cpp"
-            "input_core:runtime/input/input_core.cpp"
-            "serial_keyboard:runtime/drivers/serial_keyboard.cpp"
-            "ramdisk:runtime/storage/ramdisk.cpp")
-        string(REPLACE ":" ";" pair "${pair}")
-        list(GET pair 0 obj_name)
-        list(GET pair 1 src)
+    foreach(src IN LISTS BARE_RUNTIME_SOURCES)
+        string(REGEX REPLACE "^runtime/" "" rel "${src}")
+        string(REGEX REPLACE "\\.(cpp|S)$" ".o" rel "${rel}")
+        set(obj "${CMAKE_BINARY_DIR}/bare/${rel}")
+        get_filename_component(obj_dir "${obj}" DIRECTORY)
+        file(MAKE_DIRECTORY "${obj_dir}")
+        if(src MATCHES "\\.S$")
+            set(compile ${BARE_CC} --target=${BARE_TRIPLE} -ffreestanding)
+        else()
+            set(compile ${BARE_CXX} ${BARE_CXXFLAGS})
+        endif()
         add_custom_command(
-            OUTPUT ${CMAKE_BINARY_DIR}/${obj_name}.o
-            COMMAND ${BARE_CXX} ${BARE_CXXFLAGS}
-                    -c ${CMAKE_SOURCE_DIR}/${src}
-                    -o ${CMAKE_BINARY_DIR}/${obj_name}.o
-            DEPENDS ${CMAKE_SOURCE_DIR}/${src} ${BARE_HEADERS}
-            COMMENT "Compiling ${src} (${BARE_TRIPLE})")
-        list(APPEND BARE_RUNTIME_OBJS ${CMAKE_BINARY_DIR}/${obj_name}.o)
+            OUTPUT "${obj}"
+            COMMAND ${compile} -c "${CMAKE_SOURCE_DIR}/${src}" -o "${obj}"
+            DEPENDS "${CMAKE_SOURCE_DIR}/${src}" ${BARE_HEADERS}
+            COMMENT "Compiling ${src} (${BARE_TRIPLE})"
+            VERBATIM)
+        list(APPEND BARE_RUNTIME_OBJS "${obj}")
     endforeach()
 
     # Project Oberon file-system image for the RAM disk (storage/ramdisk.cpp).
@@ -477,9 +512,9 @@ else()
     add_custom_command(
         OUTPUT ${CMAKE_BINARY_DIR}/boot.o
         COMMAND ${BARE_CC} --target=${BARE_TRIPLE} -ffreestanding
-                -c ${BARE_BOOT}/boot.S
+                -c ${BARE_ARCH_DIR}/boot.S
                 -o ${CMAKE_BINARY_DIR}/boot.o
-        DEPENDS ${BARE_BOOT}/boot.S ${BARE_ARCH_STAMP}
+        DEPENDS ${BARE_ARCH_DIR}/boot.S ${BARE_ARCH_STAMP}
         COMMENT "Assembling ${BARE_ARCH} boot stub")
 
     # Boot stub + runtime archive only (used by build_kernel.sh).
@@ -487,7 +522,7 @@ else()
         DEPENDS ${CMAKE_BINARY_DIR}/boot.o ${BARE_RUNTIME_LIB})
 
     set(BARE_LLC_FLAGS --march=${BARE_LLC_MARCH} -mtriple=${BARE_TRIPLE} --filetype=obj)
-    set(BARE_LINK ${BARE_LD} -T ${BARE_BOOT}/kernel.ld ${CMAKE_BINARY_DIR}/boot.o)
+    set(BARE_LINK ${BARE_LD} -T ${BARE_LINKER_SCRIPT} ${CMAKE_BINARY_DIR}/boot.o)
 
     add_custom_target(kernel
         COMMAND ${BARE_LLC} ${BARE_LLC_FLAGS}

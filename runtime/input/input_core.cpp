@@ -7,7 +7,7 @@
 #include "input/input.hpp"
 
 #include "drivers/driver.hpp"
-#include "platform/hal.hpp"
+#include "hal.hpp"
 
 // ---------------------------------------------------------------------------
 // Drivers

@@ -1,0 +1,138 @@
+// Board: PC (x86_64), as QEMU's default machine with `-vga std`.
+//
+//   console  COM1 16550 UART (0x3F8), 38400 baud 8N1, mirrored to VGA text
+//   timer    the TSC, calibrated once against the PIT (1.193182 MHz)
+//   display  Bochs VBE, linear frame buffer from PCI BAR 0 of 1234:1111
+//   input    serial keyboard bridge
+
+#include "arch_io.hpp"
+#include "board/board.hpp"
+#include "drivers/display/bochs_vbe.hpp"
+#include "drivers/display/vga_text.hpp"
+#include "drivers/driver.hpp"
+#include "drivers/uart/ns16550.hpp"
+#include "hal.hpp"
+
+static constexpr Ns16550Port com1 = {0x3F8};
+static constexpr uintptr_t VGA_TEXT_BUFFER = 0xB8000;
+
+// ---------------------------------------------------------------------------
+// PCI config-space access (CAM I/O mechanism, ports 0xCF8 / 0xCFC)
+// ---------------------------------------------------------------------------
+
+static uint32_t pci_read32(uint8_t bus, uint8_t dev, uint8_t func, uint8_t reg) {
+    uint32_t addr = (uint32_t(1) << 31) | (uint32_t(bus) << 16) | (uint32_t(dev) << 11) |
+                    (uint32_t(func) << 8) | (reg & 0xFC);
+    outl(0xCF8, addr);
+    return inl(0xCFC);
+}
+
+// Scan all PCI functions on bus 0 for a device matching vendor:device.
+// Returns the value of BAR0 (bits 31..4 = base address) or 0 if not found.
+static uint32_t pci_find_bar0(uint16_t vendor, uint16_t device) {
+    for (uint8_t dev = 0; dev < 32; ++dev) {
+        uint32_t id = pci_read32(0, dev, 0, 0x00);
+        if ((id & 0xFFFF) == vendor && ((id >> 16) & 0xFFFF) == device)
+            return pci_read32(0, dev, 0, 0x10) & ~uint32_t(0xF); // BAR0, strip flags
+    }
+    return 0;
+}
+
+// ---------------------------------------------------------------------------
+// Timer: the TSC, calibrated once against the PIT
+// ---------------------------------------------------------------------------
+
+static uint64_t tsc_per_ms = 1;
+static uint64_t tsc_boot; // TSC at timer_init: HAL_Time's zero
+
+static uint16_t pit_read() {
+    outb(0x43, 0x00); // latch channel 0
+    uint8_t lo = inb(0x40), hi = inb(0x40);
+    return static_cast<uint16_t>(lo | (hi << 8));
+}
+
+static void timer_init() {
+    outb(0x43, 0x34); // channel 0, lo/hi byte, mode 2
+    outb(0x40, 0x00);
+    outb(0x40, 0x00); // reload 65536 (~55 ms period)
+    // Count 11932 PIT ticks (10 ms) while watching the TSC; the counter runs
+    // down, so elapsed ticks are (previous - current) mod 65536. A PIT that
+    // never counts (absent or gated off) must not hang the boot: give up
+    // after MAX_POLLS reads (each is ~1 µs of port I/O, so ~1 s) and assume
+    // a 1 GHz TSC.
+    constexpr uint32_t TICKS = 11932;
+    constexpr uint32_t MAX_POLLS = 1000000;
+    uint16_t prev = pit_read();
+    uint32_t elapsed = 0;
+    uint64_t t0 = rdtsc();
+    for (uint32_t polls = 0; elapsed < TICKS && polls < MAX_POLLS; ++polls) {
+        uint16_t now = pit_read();
+        elapsed += static_cast<uint16_t>(prev - now);
+        prev = now;
+    }
+    uint64_t t1 = rdtsc();
+    tsc_boot = t1;
+    if (elapsed < TICKS) {
+        hal_puts("[timer: PIT not counting; assuming a 1 GHz TSC]\n");
+        tsc_per_ms = 1000000;
+        return;
+    }
+    tsc_per_ms = (t1 - t0) * 1193182 / (uint64_t(elapsed) * 1000);
+    if (tsc_per_ms == 0)
+        tsc_per_ms = 1;
+}
+
+int64_t HAL_Time() {
+    return static_cast<int64_t>((rdtsc() - tsc_boot) / tsc_per_ms);
+}
+
+// ---------------------------------------------------------------------------
+// Board set-up and the console
+// ---------------------------------------------------------------------------
+
+// Serial only: the VBE report is not mirrored to the VGA text screen.
+static void serial_puts(const char* s) {
+    while (*s)
+        ns16550_putc(com1, *s++);
+}
+
+static void serial_put_hex32(uint32_t v) {
+    serial_puts("0x");
+    for (int i = 28; i >= 0; i -= 4) {
+        uint8_t n = (v >> i) & 0xF;
+        ns16550_putc(com1, static_cast<char>(n < 10 ? '0' + n : 'A' + n - 10));
+    }
+}
+
+void board_init() {
+    ns16550_init(com1, 38400);
+    vga_text_init(VGA_TEXT_BUFFER);
+    timer_init();
+    uint32_t lfb = bochs_vbe_present() ? pci_find_bar0(0x1234, 0x1111) : 0;
+    if (lfb != 0 && bochs_vbe_init(lfb)) {
+        serial_puts("[VBE:");
+        serial_put_hex32(lfb);
+        serial_puts("]\n");
+    } else {
+        serial_puts("[VBE:none]\n");
+    }
+}
+
+void hal_putc(char c) {
+    vga_text_putc(c);
+    ns16550_putc(com1, c);
+}
+
+int hal_getc() {
+    return ns16550_getc(com1);
+}
+
+void hal_display_flush() {
+    bochs_vbe_flush();
+}
+
+static const InputDriver* const input_drivers[] = {&serial_keyboard_driver};
+
+InputDriverTable board_input_drivers() {
+    return {input_drivers, sizeof input_drivers / sizeof input_drivers[0]};
+}

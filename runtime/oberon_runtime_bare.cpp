@@ -4,7 +4,7 @@
 // BSS is guaranteed zeroed by the boot stub; heap[] lives in BSS.
 
 #include "compat_stdint.hpp"
-#include "platform/hal.hpp"
+#include "hal.hpp"
 
 // ---------------------------------------------------------------------------
 // Internal helpers

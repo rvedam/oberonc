@@ -17,7 +17,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include "drivers/driver.hpp"
 #include "input/input.hpp"
-#include "platform/hal.hpp"
+#include "hal.hpp"
 
 #include <algorithm>
 #include <array>

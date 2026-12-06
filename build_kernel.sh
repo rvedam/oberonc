@@ -234,7 +234,12 @@ x86_64)  LLC_ARCH="x86-64" ;;
 aarch64) LLC_ARCH="aarch64" ;;
 esac
 LLC_TRIPLE="-mtriple=${ARCH}-none-elf"
-LINKER_SCRIPT="$SCRIPT_DIR/runtime/boot/$ARCH/kernel.ld"
+# The board's linker script (runtime/board/<board>/kernel.ld), as CMake chose it.
+LINKER_SCRIPT="$(cache_get "$BUILD_DIR" BARE_LINKER_SCRIPT)"
+if [[ -z "$LINKER_SCRIPT" || ! -f "$LINKER_SCRIPT" ]]; then
+    echo "error: $BUILD_DIR has no board linker script; reconfigure it: cmake -B $BUILD_DIR"
+    exit 1
+fi
 BOOT_OBJ="$BUILD_DIR/boot.o"
 RUNTIME_LIB="$BUILD_DIR/liboberon_runtime_bare.a"
 # Builds just boot.o and the runtime archive.

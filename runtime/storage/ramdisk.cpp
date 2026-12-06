@@ -6,7 +6,7 @@
 // .data by po_disk_image.S). Changes last until the next boot.
 
 #include "compat_stdint.hpp"
-#include "platform/hal.hpp"
+#include "hal.hpp"
 
 // ---------------------------------------------------------------------------
 // RAM disk
