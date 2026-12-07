@@ -552,8 +552,9 @@ void CodeGen::genImports(const std::vector<ImportEntry>& imports) {
                 formals_[extFuncs_[n]] = {f};
             }
         } else if (mod == "HAL") {
-            // Hardware abstraction layer, implemented per platform in the
-            // runtime (runtime/platform/<arch>/hal.cpp). All values are i64.
+            // Hardware abstraction layer, implemented by the bare-metal
+            // runtime (runtime/hal.hpp names the layer behind each
+            // function: arch, board or shared). All values are i64.
             struct HalFn {
                 const char* name;
                 unsigned nargs;

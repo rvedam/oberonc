@@ -21,9 +21,12 @@ project-oberon directory.
 
 I'm currenty working on several different runtimes for this project:
 
-- **runtime/platform** contains platform runtimes on the two architectures I mainly deal with daily
-  (specifically x86\_64 and aarch64 to work with Apple Silicon). Apple Silicon just recently been implemented
-- **runtime/boot** is a freestanding runtime to allow to boot Project Oberon.
+- **runtime/oberon\_runtime.cpp** is the hosted runtime for programs compiled on the two architectures
+  I mainly deal with daily (specifically x86\_64 and aarch64 to work with Apple Silicon).
+- the rest of **runtime/** is a freestanding runtime to allow to boot Project Oberon:
+  `runtime/arch/<arch>` holds the CPU code (boot, exceptions) for x86\_64 and aarch64,
+  `runtime/board/<board>` the devices of each machine (QEMU `virt`, the PC), and
+  **runtime/drivers**, **runtime/hw** and **runtime/input** the drivers and services they share.
 
 ## Compiler Project Status
 
