@@ -45,4 +45,4 @@ void input_pointer_buttons(uint32_t buttons);
 // INPUT_KEY_MAX_SEQUENCE is the longest sequence a driver may queue.
 constexpr unsigned INPUT_KEY_MAX_SEQUENCE = 8;
 unsigned input_key_space();
-bool input_key_codes(const uint8_t* codes, unsigned n);
+[[nodiscard]] bool input_key_codes(const uint8_t* codes, unsigned n);

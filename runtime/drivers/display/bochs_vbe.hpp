@@ -8,11 +8,11 @@
 
 // Is a Bochs VBE adapter present at index/data I/O ports `port`/`port + 1`
 // (0x1CE on the PC)?
-bool bochs_vbe_present(uint16_t port);
+[[nodiscard]] bool bochs_vbe_present(uint16_t port);
 
 // Sets 1024×768×32 and uses the linear frame buffer at `lfb` (a CPU
 // address). false: no adapter.
-bool bochs_vbe_init(uint16_t port, uintptr_t lfb);
+[[nodiscard]] bool bochs_vbe_init(uint16_t port, uintptr_t lfb);
 
 // Copies what changed in the 1bpp shadow buffer to the screen.
 void bochs_vbe_flush();

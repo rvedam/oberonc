@@ -50,7 +50,9 @@ static void press(uint8_t modifier, uint8_t code) {
         seq[n++] = SC_RELEASE;
         seq[n++] = modifier;
     }
-    input_key_codes(seq, n); // fits: poll() only reads while it would
+    // Always fits: serial_poll reads a character only while
+    // input_key_space() >= MAX_PRESS_CODES.
+    (void)input_key_codes(seq, n);
 }
 
 static void translate_char(uint8_t ch) {

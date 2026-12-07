@@ -14,7 +14,8 @@
 // Is [addr, addr + size) non-empty and inside [base, base + limit)? Written
 // without computing either end, so ranges that reach the top of the address
 // space (base + limit == 2^64) work.
-constexpr bool hw_range_within(uint64_t addr, uint64_t size, uint64_t base, uint64_t limit) {
+[[nodiscard]] constexpr bool hw_range_within(uint64_t addr, uint64_t size, uint64_t base,
+                                             uint64_t limit) {
     return size != 0 && addr >= base && addr - base < limit && size <= limit - (addr - base);
 }
 
@@ -46,13 +47,14 @@ struct DmaBuffer {
 
 // The bus address of [cpu, cpu + size) for devices on `bus`; false if the
 // bus cannot reach all of it.
-bool dma_bus_address(const DmaBus& bus, const void* cpu, uint64_t size, uint64_t* out);
+[[nodiscard]] bool dma_bus_address(const DmaBus& bus, const void* cpu, uint64_t size,
+                                   uint64_t* out);
 
 // Zeroed memory from the DMA pool that `bus` can reach, its bus address
 // aligned to `align` (a power of two; on a bus that sees RAM at an offset
 // not a multiple of `align`, the CPU address is then not aligned). false if
 // the pool is exhausted or the bus cannot reach the pool.
-bool dma_alloc(const DmaBus& bus, uint64_t size, uint64_t align, DmaBuffer* out);
+[[nodiscard]] bool dma_alloc(const DmaBus& bus, uint64_t size, uint64_t align, DmaBuffer* out);
 
 // Cache maintenance around DMA, done only on non-coherent buses:
 //   dma_sync_for_device: before a device reads memory the CPU wrote.
@@ -89,7 +91,7 @@ struct HwDeviceTable {
 
 // The `index`-th device (0, 1, ...) compatible with `compatible`; null if
 // there is none. The board's table is the source today (hw_static.cpp).
-const HwDevice* hw_find(const char* compatible, unsigned index = 0);
+[[nodiscard]] const HwDevice* hw_find(const char* compatible, unsigned index = 0);
 
 // ---------------------------------------------------------------------------
 // Device memory
@@ -101,10 +103,10 @@ const HwDevice* hw_find(const char* compatible, unsigned index = 0);
 // PC maps the first 4 GiB with plain page entries, so the firmware's MTRRs
 // make the PCI hole uncached (or write-combining). Drivers must not rely on
 // more than that until the page tables set device attributes themselves.
-uintptr_t map_mmio(uint64_t phys, uint64_t size);
+[[nodiscard]] uintptr_t map_mmio(uint64_t phys, uint64_t size);
 
 // map_mmio for a device; its I/O port for HwSpace::IoPort devices.
-uintptr_t hw_map(const HwDevice& dev);
+[[nodiscard]] uintptr_t hw_map(const HwDevice& dev);
 
 // ---------------------------------------------------------------------------
 // Supplied by the board (static description) and the architecture

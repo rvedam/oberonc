@@ -69,7 +69,7 @@ void board_init() {
     uart = {.base = base, .clock_hz = u->clock_hz};
     pl011_init(uart, 38400);
     if (const HwDevice* fw_cfg = hw_find("qemu,fw-cfg-mmio"))
-        ramfb_init(*fw_cfg);
+        (void)ramfb_init(*fw_cfg); // reports the outcome; without a display, flushes do nothing
 }
 
 void hal_putc(char c) {
