@@ -559,6 +559,23 @@ TEST_CASE("Hw: dma_alloc returns aligned, zeroed, reachable memory", "[runtime][
     CHECK(static_cast<uint8_t*>(c.cpu) >= p + 4096);
 }
 
+TEST_CASE("Hw: dma_alloc aligns the bus address, beyond the pool's own alignment",
+          "[runtime][hw]") {
+    // A 64 KiB-aligned ring: more than the pool's 4 KiB alignment.
+    DmaBus identity = {"system", 0, 0, ~uint64_t(0), true};
+    DmaBuffer ring{};
+    REQUIRE(dma_alloc(identity, 256, 65536, &ring));
+    CHECK(ring.bus % 65536 == 0);
+    CHECK(reinterpret_cast<uintptr_t>(ring.cpu) % 65536 == 0);
+
+    // A bus that sees RAM at +0x800: the device needs its address aligned.
+    DmaBus offset = {"offset", 0x800, 0, ~uint64_t(0) >> 1, true};
+    DmaBuffer buf{};
+    REQUIRE(dma_alloc(offset, 64, 4096, &buf));
+    CHECK(buf.bus % 4096 == 0);
+    CHECK(buf.bus == reinterpret_cast<uintptr_t>(buf.cpu) + 0x800);
+}
+
 TEST_CASE("Hw: DMA syncs maintain caches only on non-coherent buses", "[runtime][hw]") {
     static uint8_t buf[64];
     cacheCleans.clear();

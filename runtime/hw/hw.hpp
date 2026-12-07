@@ -41,8 +41,10 @@ struct DmaBuffer {
 // bus cannot reach all of it.
 bool dma_bus_address(const DmaBus& bus, const void* cpu, uint64_t size, uint64_t* out);
 
-// Zeroed memory from the DMA pool that `bus` can reach, aligned to `align`
-// (a power of two). false if the pool is exhausted or out of reach.
+// Zeroed memory from the DMA pool that `bus` can reach, its bus address
+// aligned to `align` (a power of two; on a bus that sees RAM at an offset
+// not a multiple of `align`, the CPU address is then not aligned). false if
+// the pool is exhausted or the bus cannot reach the pool.
 bool dma_alloc(const DmaBus& bus, uint64_t size, uint64_t align, DmaBuffer* out);
 
 // Cache maintenance around DMA, done only on non-coherent buses:

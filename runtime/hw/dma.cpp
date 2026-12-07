@@ -4,7 +4,8 @@
 #include "hw/hw.hpp"
 
 // Memory for device rings and buffers. Static, so its physical address is
-// fixed; page-aligned so any smaller alignment can be met.
+// fixed. Alignment is applied to the bus address (what the device sees),
+// so the pool's own alignment only saves padding.
 static constexpr uint64_t POOL_SIZE = 1024 * 1024;
 alignas(4096) static uint8_t pool[POOL_SIZE];
 static uint64_t pool_used;
@@ -22,12 +23,19 @@ bool dma_bus_address(const DmaBus& bus, const void* cpu, uint64_t size, uint64_t
 bool dma_alloc(const DmaBus& bus, uint64_t size, uint64_t align, DmaBuffer* out) {
     if (size == 0 || align == 0 || (align & (align - 1)) != 0)
         return false;
-    uint64_t start = (pool_used + align - 1) & ~(align - 1);
+    // The bus address of the pool's first free byte, then the padding that
+    // aligns it.
+    if (pool_used >= POOL_SIZE)
+        return false;
+    uint64_t free_bus;
+    if (!dma_bus_address(bus, pool + pool_used, 1, &free_bus))
+        return false;
+    uint64_t start = pool_used + ((align - (free_bus & (align - 1))) & (align - 1));
     if (start > POOL_SIZE || size > POOL_SIZE - start)
         return false;
     uint64_t busaddr;
     if (!dma_bus_address(bus, pool + start, size, &busaddr))
-        return false;
+        return false; // the bus reaches only part of the pool
     for (uint64_t i = 0; i < size; ++i)
         pool[start + i] = 0;
     pool_used = start + size;
