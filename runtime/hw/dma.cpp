@@ -12,9 +12,7 @@ static uint64_t pool_used;
 
 bool dma_bus_address(const DmaBus& bus, const void* cpu, uint64_t size, uint64_t* out) {
     uint64_t phys = arch_virt_to_phys(cpu);
-    if (size == 0 || phys + size < phys)
-        return false;
-    if (phys < bus.phys_base || phys + size > bus.phys_base + bus.size)
+    if (!hw_range_within(phys, size, bus.phys_base, bus.size))
         return false; // the bus cannot reach (all of) it
     *out = phys - bus.phys_base + bus.bus_base;
     return true;

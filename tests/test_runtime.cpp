@@ -531,6 +531,21 @@ TEST_CASE("Hw: dma_bus_address applies the bus offset and its reach", "[runtime]
     CHECK_FALSE(dma_bus_address(narrow, buf + 16, 0, &bus));
 }
 
+TEST_CASE("Hw: buses and windows may reach the top of the address space", "[runtime][hw]") {
+    // "Everything from 0x1000 up": phys_base + size wraps to exactly 0.
+    static uint8_t buf[64];
+    DmaBus top = {"top", 0, 0x1000, uint64_t(0) - 0x1000, true};
+    uint64_t bus = 0;
+    REQUIRE(dma_bus_address(top, buf, sizeof buf, &bus));
+    CHECK(bus == reinterpret_cast<uintptr_t>(buf) - 0x1000);
+    CHECK_FALSE(dma_bus_address(top, reinterpret_cast<void*>(0x800), 16, &bus));
+
+    boardWindows = {{0xFFFFFFFFFFFF0000ULL, 0x10000}}; // the last 64 KiB
+    CHECK(map_mmio(0xFFFFFFFFFFFFF000ULL, 0x1000) == 0xFFFFFFFFFFFFF000ULL);
+    CHECK(map_mmio(0xFFFFFFFFFFFEF000ULL, 0x2000) == 0); // starts below it
+    boardWindows.clear();
+}
+
 TEST_CASE("Hw: dma_alloc returns aligned, zeroed, reachable memory", "[runtime][hw]") {
     DmaBus identity = {"system", 0, 0, ~uint64_t(0), true};
     DmaBuffer a{}, b{};

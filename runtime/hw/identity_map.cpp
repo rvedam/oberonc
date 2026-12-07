@@ -7,14 +7,14 @@
 #include "hw/hw.hpp"
 
 uintptr_t map_mmio(uint64_t phys, uint64_t size) {
-    if (size == 0 || phys + size < phys)
+    // Not addressable by this CPU (a 32-bit CPU and a device above 4 GiB).
+    constexpr uint64_t cpu_max = UINTPTR_MAX;
+    if (size == 0 || phys > cpu_max || size - 1 > cpu_max - phys)
         return 0;
-    if (phys + size - 1 > static_cast<uint64_t>(UINTPTR_MAX))
-        return 0; // not addressable by this CPU
     MmioWindowTable t = board_mmio_windows();
     for (unsigned i = 0; i < t.count; ++i) {
         const MmioWindow& w = t.windows[i];
-        if (phys >= w.base && phys + size <= w.base + w.size)
+        if (hw_range_within(phys, size, w.base, w.size))
             return static_cast<uintptr_t>(phys);
     }
     return 0;

@@ -11,6 +11,13 @@
 
 #include "compat_stdint.hpp"
 
+// Is [addr, addr + size) non-empty and inside [base, base + limit)? Written
+// without computing either end, so ranges that reach the top of the address
+// space (base + limit == 2^64) work.
+constexpr bool hw_range_within(uint64_t addr, uint64_t size, uint64_t base, uint64_t limit) {
+    return size != 0 && addr >= base && addr - base < limit && size <= limit - (addr - base);
+}
+
 // ---------------------------------------------------------------------------
 // DMA buses
 // ---------------------------------------------------------------------------
