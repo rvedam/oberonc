@@ -18,11 +18,15 @@
 // Hardware description (QEMU hw/arm/virt.c)
 // ---------------------------------------------------------------------------
 
+// The console UART, also the boot console (below).
+static constexpr uint64_t UART_BASE = 0x09000000;
+static constexpr uint32_t UART_CLOCK_HZ = 24000000;
+
 // Devices DMA with physical addresses, coherently, to all RAM.
 static constexpr DmaBus system_bus = {"system", 0, 0, 0x100000000ULL, true};
 
 static const HwDevice devices[] = {
-    {"arm,pl011", HwSpace::Mmio, 0x09000000, 0x1000, 24000000, nullptr},
+    {"arm,pl011", HwSpace::Mmio, UART_BASE, 0x1000, UART_CLOCK_HZ, nullptr},
     {"qemu,fw-cfg-mmio", HwSpace::Mmio, 0x09020000, 0x18, 0, &system_bus},
 };
 
@@ -41,14 +45,18 @@ MmioWindowTable board_mmio_windows() {
 // Board set-up, console, timer, display, input
 // ---------------------------------------------------------------------------
 
-static Pl011 uart;
+// Boot console: the UART at its fixed address, already enabled by QEMU (and
+// by the firmware on real boards), so an exception before board_init can
+// still be reported. board_init then sets it up from the description.
+static Pl011 uart = {UART_BASE, UART_CLOCK_HZ};
 
 void board_init() {
     // Without the console there is nowhere to report a failure: stop.
     const HwDevice* u = hw_find("arm,pl011");
-    if (u == nullptr || (uart.base = hw_map(*u)) == 0)
+    uintptr_t base = u ? hw_map(*u) : 0;
+    if (base == 0)
         hal_halt();
-    uart.clock_hz = u->clock_hz;
+    uart = {base, u->clock_hz};
     pl011_init(uart, 38400);
     if (const HwDevice* fw_cfg = hw_find("qemu,fw-cfg-mmio"))
         ramfb_init(*fw_cfg);

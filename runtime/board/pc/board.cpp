@@ -19,8 +19,12 @@
 // scanning, in phase 3 by the PCI bus driver)
 // ---------------------------------------------------------------------------
 
+// COM1, also the boot console (below).
+static constexpr uint16_t COM1_PORT = 0x3F8;
+static constexpr uint32_t COM1_CLOCK_HZ = 1843200;
+
 static const HwDevice devices[] = {
-    {"ns16550a", HwSpace::IoPort, 0x3F8, 8, 1843200, nullptr},
+    {"ns16550a", HwSpace::IoPort, COM1_PORT, 8, COM1_CLOCK_HZ, nullptr},
     {"pc,vga-text", HwSpace::Mmio, 0xB8000, 80 * 25 * 2, 0, nullptr},
     {"qemu,bochs-vbe-dispi", HwSpace::IoPort, 0x1CE, 2, 0, nullptr},
 };
@@ -37,7 +41,10 @@ MmioWindowTable board_mmio_windows() {
     return {mmio_windows, sizeof mmio_windows / sizeof mmio_windows[0]};
 }
 
-static Ns16550Port com1;
+// Boot console: COM1 at its fixed port (the firmware has set it up), so an
+// exception before board_init can still be reported. board_init then sets
+// it up from the description.
+static Ns16550Port com1 = {COM1_PORT, COM1_CLOCK_HZ};
 
 // ---------------------------------------------------------------------------
 // PCI config-space access (CAM I/O mechanism, ports 0xCF8 / 0xCFC)
