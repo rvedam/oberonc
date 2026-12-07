@@ -33,12 +33,22 @@ HwDeviceTable board_hw_devices() {
     return {devices, sizeof devices / sizeof devices[0]};
 }
 
-// boot.S identity-maps the first 4 GiB; devices live in the legacy video
-// window and the PCI hole below 4 GiB.
-static const MmioWindow mmio_windows[] = {{0x000A0000, 0x00060000}, {0xC0000000, 0x40000000}};
+// boot.S identity-maps the first 4 GiB. Devices live in the legacy video
+// window and in the PCI hole, which starts where RAM below 4 GiB ends: at
+// 0xC0000000 under QEMU's firmware, but as low as the RAM size on real
+// chipsets. Until the boot memory map (E820/PVH) is read, everything above
+// the kernel image (kernel.ld's _bss_end) counts as the hole.
+extern "C" char _bss_end[];
 
 MmioWindowTable board_mmio_windows() {
-    return {mmio_windows, sizeof mmio_windows / sizeof mmio_windows[0]};
+    constexpr uint64_t FOUR_GIB = 0x100000000ULL;
+    constexpr uint64_t PAGE_2M = 0x200000;
+    uint64_t hole = (reinterpret_cast<uintptr_t>(_bss_end) + PAGE_2M - 1) & ~(PAGE_2M - 1);
+    // Filled on each call: the freestanding runtime runs no static constructors.
+    static MmioWindow windows[2];
+    windows[0] = {0x000A0000, 0x00060000};
+    windows[1] = {hole, FOUR_GIB - hole};
+    return {windows, 2};
 }
 
 // Boot console: COM1 at its fixed port (the firmware has set it up), so an
