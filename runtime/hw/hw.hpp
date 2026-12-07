@@ -93,8 +93,12 @@ const HwDevice* hw_find(const char* compatible, unsigned index = 0);
 // Device memory
 // ---------------------------------------------------------------------------
 
-// A CPU address for the device registers at physical [phys, phys + size),
-// mapped uncached and never executable; 0 if they cannot be mapped.
+// A CPU address for the device registers at physical [phys, phys + size);
+// 0 if they cannot be mapped. The memory type is the board's boot mapping:
+// QEMU virt maps its device window Device-nGnRnE and never executable; the
+// PC maps the first 4 GiB with plain page entries, so the firmware's MTRRs
+// make the PCI hole uncached (or write-combining). Drivers must not rely on
+// more than that until the page tables set device attributes themselves.
 uintptr_t map_mmio(uint64_t phys, uint64_t size);
 
 // map_mmio for a device; its I/O port for HwSpace::IoPort devices.
