@@ -24,9 +24,13 @@ static constexpr uint16_t COM1_PORT = 0x3F8;
 static constexpr uint32_t COM1_CLOCK_HZ = 1843200;
 
 static const HwDevice devices[] = {
-    {"ns16550a", HwSpace::IoPort, COM1_PORT, 8, COM1_CLOCK_HZ, nullptr},
-    {"pc,vga-text", HwSpace::Mmio, 0xB8000, 80 * 25 * 2, 0, nullptr},
-    {"qemu,bochs-vbe-dispi", HwSpace::IoPort, 0x1CE, 2, 0, nullptr},
+    {.compatible = "ns16550a",
+     .space = HwSpace::IoPort,
+     .base = COM1_PORT,
+     .size = 8,
+     .clock_hz = COM1_CLOCK_HZ},
+    {.compatible = "pc,vga-text", .space = HwSpace::Mmio, .base = 0xB8000, .size = 80 * 25 * 2},
+    {.compatible = "qemu,bochs-vbe-dispi", .space = HwSpace::IoPort, .base = 0x1CE, .size = 2},
 };
 
 HwDeviceTable board_hw_devices() {
@@ -46,15 +50,15 @@ MmioWindowTable board_mmio_windows() {
     uint64_t hole = (reinterpret_cast<uintptr_t>(_bss_end) + PAGE_2M - 1) & ~(PAGE_2M - 1);
     // Filled on each call: the freestanding runtime runs no static constructors.
     static MmioWindow windows[2];
-    windows[0] = {0x000A0000, 0x00060000};
-    windows[1] = {hole, FOUR_GIB - hole};
+    windows[0] = {.base = 0x000A0000, .size = 0x00060000};
+    windows[1] = {.base = hole, .size = FOUR_GIB - hole};
     return {windows, 2};
 }
 
 // Boot console: COM1 at its fixed port (the firmware has set it up), so an
 // exception before board_init can still be reported. board_init then sets
 // it up from the description.
-static Ns16550Port com1 = {COM1_PORT, COM1_CLOCK_HZ};
+static Ns16550Port com1 = {.port = COM1_PORT, .clock_hz = COM1_CLOCK_HZ};
 
 // ---------------------------------------------------------------------------
 // PCI config-space access (CAM I/O mechanism, ports 0xCF8 / 0xCFC)
@@ -149,7 +153,7 @@ void board_init() {
     const HwDevice* u = hw_find("ns16550a");
     if (u == nullptr)
         hal_halt();
-    com1 = {static_cast<uint16_t>(hw_map(*u)), u->clock_hz};
+    com1 = {.port = static_cast<uint16_t>(hw_map(*u)), .clock_hz = u->clock_hz};
     ns16550_init(com1, 38400);
     if (const HwDevice* vga = hw_find("pc,vga-text"))
         vga_text_init(hw_map(*vga));

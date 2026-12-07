@@ -69,15 +69,17 @@ enum class HwSpace : uint8_t {
     IoPort, // base is an x86 I/O port
 };
 
-// One device. `compatible` uses device-tree names ("arm,pl011") so that a
-// device-tree reader can later fill the same records.
+// One device. Tables use designated initializers, so every value is bound
+// to the field it names (out-of-order designators are a warning, an error
+// with OBERONC_WERROR). `compatible` uses device-tree names ("arm,pl011"),
+// so that a device-tree reader can later fill the same records.
 struct HwDevice {
     const char* compatible;
     HwSpace space;
     uint64_t base;
     uint64_t size;
-    uint32_t clock_hz; // input clock where the driver needs it (UARTs), else 0
-    const DmaBus* dma; // the bus the device masters, or null
+    uint32_t clock_hz = 0;       // input clock where the driver needs it (UARTs)
+    const DmaBus* dma = nullptr; // the bus the device masters, if any
 };
 
 struct HwDeviceTable {

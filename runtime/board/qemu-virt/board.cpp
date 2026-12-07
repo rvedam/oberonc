@@ -24,11 +24,20 @@ static constexpr uint64_t UART_BASE = 0x09000000;
 static constexpr uint32_t UART_CLOCK_HZ = 24000000;
 
 // Devices DMA with physical addresses, coherently, to all RAM.
-static constexpr DmaBus system_bus = {"system", 0, 0, 0x100000000ULL, true};
+static constexpr DmaBus system_bus = {
+    .name = "system", .bus_base = 0, .phys_base = 0, .size = 0x100000000ULL, .coherent = true};
 
 static const HwDevice devices[] = {
-    {"arm,pl011", HwSpace::Mmio, UART_BASE, 0x1000, UART_CLOCK_HZ, nullptr},
-    {"qemu,fw-cfg-mmio", HwSpace::Mmio, 0x09020000, 0x18, 0, &system_bus},
+    {.compatible = "arm,pl011",
+     .space = HwSpace::Mmio,
+     .base = UART_BASE,
+     .size = 0x1000,
+     .clock_hz = UART_CLOCK_HZ},
+    {.compatible = "qemu,fw-cfg-mmio",
+     .space = HwSpace::Mmio,
+     .base = 0x09020000,
+     .size = 0x18,
+     .dma = &system_bus},
 };
 
 HwDeviceTable board_hw_devices() {
@@ -36,7 +45,7 @@ HwDeviceTable board_hw_devices() {
 }
 
 // memory_map.S: the first GiB is device memory.
-static const MmioWindow mmio_windows[] = {{0x00000000, 0x40000000}};
+static const MmioWindow mmio_windows[] = {{.base = 0x00000000, .size = 0x40000000}};
 
 MmioWindowTable board_mmio_windows() {
     return {mmio_windows, sizeof mmio_windows / sizeof mmio_windows[0]};
@@ -49,7 +58,7 @@ MmioWindowTable board_mmio_windows() {
 // Boot console: the UART at its fixed address, already enabled by QEMU (and
 // by the firmware on real boards), so an exception before board_init can
 // still be reported. board_init then sets it up from the description.
-static Pl011 uart = {UART_BASE, UART_CLOCK_HZ};
+static Pl011 uart = {.base = UART_BASE, .clock_hz = UART_CLOCK_HZ};
 
 void board_init() {
     // Without the console there is nowhere to report a failure: stop.
@@ -57,7 +66,7 @@ void board_init() {
     uintptr_t base = u ? hw_map(*u) : 0;
     if (base == 0)
         hal_halt();
-    uart = {base, u->clock_hz};
+    uart = {.base = base, .clock_hz = u->clock_hz};
     pl011_init(uart, 38400);
     if (const HwDevice* fw_cfg = hw_find("qemu,fw-cfg-mmio"))
         ramfb_init(*fw_cfg);

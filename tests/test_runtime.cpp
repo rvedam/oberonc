@@ -480,9 +480,17 @@ TEST_CASE("Hw: counter_to_ms works for any counter frequency", "[runtime][hw]") 
 
 TEST_CASE("Hw: hw_find picks the index-th compatible device", "[runtime][hw]") {
     boardDevices = {
-        {"arm,pl011", HwSpace::Mmio, 0x1000, 0x1000, 24000000, nullptr},
-        {"qemu,fw-cfg-mmio", HwSpace::Mmio, 0x3000, 0x18, 0, nullptr},
-        {"arm,pl011", HwSpace::Mmio, 0x2000, 0x1000, 48000000, nullptr},
+        {.compatible = "arm,pl011",
+         .space = HwSpace::Mmio,
+         .base = 0x1000,
+         .size = 0x1000,
+         .clock_hz = 24000000},
+        {.compatible = "qemu,fw-cfg-mmio", .space = HwSpace::Mmio, .base = 0x3000, .size = 0x18},
+        {.compatible = "arm,pl011",
+         .space = HwSpace::Mmio,
+         .base = 0x2000,
+         .size = 0x1000,
+         .clock_hz = 48000000},
     };
     const HwDevice* first = hw_find("arm,pl011");
     const HwDevice* second = hw_find("arm,pl011", 1);
@@ -499,7 +507,8 @@ TEST_CASE("Hw: hw_find picks the index-th compatible device", "[runtime][hw]") {
 }
 
 TEST_CASE("Hw: map_mmio maps only ranges inside one device window", "[runtime][hw]") {
-    boardWindows = {{0x09000000, 0x01000000}, {0xC0000000, 0x40000000}};
+    boardWindows = {{.base = 0x09000000, .size = 0x01000000},
+                    {.base = 0xC0000000, .size = 0x40000000}};
     CHECK(map_mmio(0x09000000, 0x1000) == 0x09000000);
     CHECK(map_mmio(0x09FFF000, 0x1000) == 0x09FFF000);   // ends at the window's end
     CHECK(map_mmio(0x09FFF000, 0x1001) == 0);            // runs past it
@@ -509,9 +518,14 @@ TEST_CASE("Hw: map_mmio maps only ranges inside one device window", "[runtime][h
     CHECK(map_mmio(0xFFFFFFFFFFFFF000ULL, 0x2000) == 0); // wraps around
     CHECK(map_mmio(0xFFFFF000, 0x1000) == 0xFFFFF000);   // last page below 4 GiB
 
-    boardDevices = {{"ns16550a", HwSpace::IoPort, 0x3F8, 8, 1843200, nullptr},
-                    {"arm,pl011", HwSpace::Mmio, 0x09000000, 0x1000, 0, nullptr},
-                    {"outside", HwSpace::Mmio, 0x50000000, 0x1000, 0, nullptr}};
+    boardDevices = {
+        {.compatible = "ns16550a",
+         .space = HwSpace::IoPort,
+         .base = 0x3F8,
+         .size = 8,
+         .clock_hz = 1843200},
+        {.compatible = "arm,pl011", .space = HwSpace::Mmio, .base = 0x09000000, .size = 0x1000},
+        {.compatible = "outside", .space = HwSpace::Mmio, .base = 0x50000000, .size = 0x1000}};
     CHECK(hw_map(boardDevices[0]) == 0x3F8); // an I/O port is its own address
     CHECK(hw_map(boardDevices[1]) == 0x09000000);
     CHECK(hw_map(boardDevices[2]) == 0);
@@ -525,17 +539,26 @@ TEST_CASE("Hw: dma_bus_address applies the bus offset and its reach", "[runtime]
     uint64_t bus = 0;
 
     // Identity bus covering everything (QEMU, the PC).
-    DmaBus identity = {"system", 0, 0, ~uint64_t(0), true};
+    DmaBus identity = {
+        .name = "system", .bus_base = 0, .phys_base = 0, .size = ~uint64_t(0), .coherent = true};
     REQUIRE(dma_bus_address(identity, buf, sizeof buf, &bus));
     CHECK(bus == phys);
 
     // An alias, as BCM2835 peripherals see RAM at 0xC0000000 + phys.
-    DmaBus alias = {"vc", 0xC0000000, phys - 64, 4096, false};
+    DmaBus alias = {.name = "vc",
+                    .bus_base = 0xC0000000,
+                    .phys_base = phys - 64,
+                    .size = 4096,
+                    .coherent = false};
     REQUIRE(dma_bus_address(alias, buf + 16, 32, &bus));
     CHECK(bus == 0xC0000000 + 64 + 16);
 
     // Out of reach: starting below the window, ending past it, empty.
-    DmaBus narrow = {"narrow", 0x1000, phys + 16, 128, true};
+    DmaBus narrow = {.name = "narrow",
+                     .bus_base = 0x1000,
+                     .phys_base = phys + 16,
+                     .size = 128,
+                     .coherent = true};
     CHECK_FALSE(dma_bus_address(narrow, buf, 32, &bus));
     CHECK_FALSE(dma_bus_address(narrow, buf + 16, 129, &bus));
     CHECK(dma_bus_address(narrow, buf + 16, 128, &bus));
@@ -546,20 +569,25 @@ TEST_CASE("Hw: dma_bus_address applies the bus offset and its reach", "[runtime]
 TEST_CASE("Hw: buses and windows may reach the top of the address space", "[runtime][hw]") {
     // "Everything from 0x1000 up": phys_base + size wraps to exactly 0.
     static uint8_t buf[64];
-    DmaBus top = {"top", 0, 0x1000, uint64_t(0) - 0x1000, true};
+    DmaBus top = {.name = "top",
+                  .bus_base = 0,
+                  .phys_base = 0x1000,
+                  .size = uint64_t(0) - 0x1000,
+                  .coherent = true};
     uint64_t bus = 0;
     REQUIRE(dma_bus_address(top, buf, sizeof buf, &bus));
     CHECK(bus == reinterpret_cast<uintptr_t>(buf) - 0x1000);
     CHECK_FALSE(dma_bus_address(top, reinterpret_cast<void*>(0x800), 16, &bus));
 
-    boardWindows = {{0xFFFFFFFFFFFF0000ULL, 0x10000}}; // the last 64 KiB
+    boardWindows = {{.base = 0xFFFFFFFFFFFF0000ULL, .size = 0x10000}}; // the last 64 KiB
     CHECK(map_mmio(0xFFFFFFFFFFFFF000ULL, 0x1000) == 0xFFFFFFFFFFFFF000ULL);
     CHECK(map_mmio(0xFFFFFFFFFFFEF000ULL, 0x2000) == 0); // starts below it
     boardWindows.clear();
 }
 
 TEST_CASE("Hw: dma_alloc returns aligned, zeroed, reachable memory", "[runtime][hw]") {
-    DmaBus identity = {"system", 0, 0, ~uint64_t(0), true};
+    DmaBus identity = {
+        .name = "system", .bus_base = 0, .phys_base = 0, .size = ~uint64_t(0), .coherent = true};
     DmaBuffer a{}, b{};
     REQUIRE(dma_alloc(identity, 100, 64, &a));
     REQUIRE(dma_alloc(identity, 4096, 4096, &b));
@@ -580,7 +608,7 @@ TEST_CASE("Hw: dma_alloc returns aligned, zeroed, reachable memory", "[runtime][
     CHECK_FALSE(dma_alloc(identity, 16, 0, &c));
     CHECK_FALSE(dma_alloc(identity, 0, 8, &c));
     // A bus that cannot reach the pool: refused.
-    DmaBus none = {"none", 0, 0, 4096, true};
+    DmaBus none = {.name = "none", .bus_base = 0, .phys_base = 0, .size = 4096, .coherent = true};
     CHECK_FALSE(dma_alloc(none, 16, 8, &c));
     REQUIRE(dma_alloc(identity, 16, 8, &c));
     CHECK(static_cast<uint8_t*>(c.cpu) >= p + 4096);
@@ -589,14 +617,19 @@ TEST_CASE("Hw: dma_alloc returns aligned, zeroed, reachable memory", "[runtime][
 TEST_CASE("Hw: dma_alloc aligns the bus address, beyond the pool's own alignment",
           "[runtime][hw]") {
     // A 64 KiB-aligned ring: more than the pool's 4 KiB alignment.
-    DmaBus identity = {"system", 0, 0, ~uint64_t(0), true};
+    DmaBus identity = {
+        .name = "system", .bus_base = 0, .phys_base = 0, .size = ~uint64_t(0), .coherent = true};
     DmaBuffer ring{};
     REQUIRE(dma_alloc(identity, 256, 65536, &ring));
     CHECK(ring.bus % 65536 == 0);
     CHECK(reinterpret_cast<uintptr_t>(ring.cpu) % 65536 == 0);
 
     // A bus that sees RAM at +0x800: the device needs its address aligned.
-    DmaBus offset = {"offset", 0x800, 0, ~uint64_t(0) >> 1, true};
+    DmaBus offset = {.name = "offset",
+                     .bus_base = 0x800,
+                     .phys_base = 0,
+                     .size = ~uint64_t(0) >> 1,
+                     .coherent = true};
     DmaBuffer buf{};
     REQUIRE(dma_alloc(offset, 64, 4096, &buf));
     CHECK(buf.bus % 4096 == 0);
@@ -607,13 +640,18 @@ TEST_CASE("Hw: DMA syncs maintain caches only on non-coherent buses", "[runtime]
     static uint8_t buf[64];
     cacheCleans.clear();
     cacheInvalidates.clear();
-    DmaBus coherent = {"coherent", 0, 0, ~uint64_t(0), true};
+    DmaBus coherent = {
+        .name = "coherent", .bus_base = 0, .phys_base = 0, .size = ~uint64_t(0), .coherent = true};
     dma_sync_for_device(coherent, buf, sizeof buf);
     dma_sync_for_cpu(coherent, buf, sizeof buf);
     CHECK(cacheCleans.empty());
     CHECK(cacheInvalidates.empty());
 
-    DmaBus noncoherent = {"vc", 0xC0000000, 0, ~uint64_t(0) >> 2, false};
+    DmaBus noncoherent = {.name = "vc",
+                          .bus_base = 0xC0000000,
+                          .phys_base = 0,
+                          .size = ~uint64_t(0) >> 2,
+                          .coherent = false};
     dma_sync_for_device(noncoherent, buf, sizeof buf);
     dma_sync_for_cpu(noncoherent, buf + 8, 16);
     REQUIRE(cacheCleans.size() == 1);

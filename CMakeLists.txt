@@ -439,6 +439,10 @@ else()
         -DOBERON_BARE_C_HEADERS
         -I${CMAKE_SOURCE_DIR}/runtime
         -I${BARE_ARCH_DIR})
+    # The same warnings-as-errors switch as the host code (OBERONC_WERROR).
+    if(OBERONC_WERROR)
+        list(APPEND BARE_CXXFLAGS -Werror)
+    endif()
     # Rewritten only when the target triple or the board changes, so
     # switching KERNEL_ARCH or KERNEL_BOARD in an existing build tree
     # rebuilds every object instead of reusing the other one's.

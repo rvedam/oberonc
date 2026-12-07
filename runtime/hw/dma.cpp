@@ -37,7 +37,7 @@ bool dma_alloc(const DmaBus& bus, uint64_t size, uint64_t align, DmaBuffer* out)
     for (uint64_t i = 0; i < size; ++i)
         pool[start + i] = 0;
     pool_used = start + size;
-    *out = {pool + start, busaddr, size};
+    *out = {.cpu = pool + start, .bus = busaddr, .size = size};
     return true;
 }
 
