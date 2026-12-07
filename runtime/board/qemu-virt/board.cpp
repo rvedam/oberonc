@@ -12,6 +12,7 @@
 #include "drivers/driver.hpp"
 #include "drivers/uart/pl011.hpp"
 #include "hal.hpp"
+#include "hw/counter.hpp"
 #include "hw/hw.hpp"
 
 // ---------------------------------------------------------------------------
@@ -70,8 +71,13 @@ int hal_getc() {
     return pl011_getc(uart);
 }
 
+// The generic timer's frequency (CNTFRQ_EL0) is set by firmware; QEMU's
+// is 62.5 MHz, which stands in if it was left at 0.
+static constexpr uint64_t TIMER_FALLBACK_HZ = 62500000;
+
 int64_t HAL_Time() {
-    return static_cast<int64_t>(arch_counter() / (arch_counter_hz() / 1000));
+    uint64_t hz = arch_counter_hz();
+    return static_cast<int64_t>(counter_to_ms(arch_counter(), hz ? hz : TIMER_FALLBACK_HZ));
 }
 
 void hal_display_flush() {

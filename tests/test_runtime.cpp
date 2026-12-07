@@ -17,6 +17,7 @@
 #include <catch2/catch_test_macros.hpp>
 #include "drivers/driver.hpp"
 #include "hal.hpp"
+#include "hw/counter.hpp"
 #include "hw/hw.hpp"
 #include "input/input.hpp"
 
@@ -460,6 +461,17 @@ TEST_CASE("Input: only drivers that probe and initialise are polled", "[runtime]
 // Command prefix that runs tools/mkpodisk.py.
 std::string mkpodisk() {
     return std::string("\"") + MKPODISK_PYTHON + "\" \"" + MKPODISK_SCRIPT + "\"";
+}
+
+TEST_CASE("Hw: counter_to_ms works for any counter frequency", "[runtime][hw]") {
+    CHECK(counter_to_ms(62500000, 62500000) == 1000);                  // QEMU virt
+    CHECK(counter_to_ms(19200000ULL * 5 + 9600000, 19200000) == 5500); // Pi 1-3
+    CHECK(counter_to_ms(999, 999) == 1000);                            // below 1 kHz
+    CHECK(counter_to_ms(1500, 1000) == 1500);
+    CHECK(counter_to_ms(12345, 0) == 0); // unset frequency: no fault
+    // A counter running for years at 54 MHz (Pi 4): no overflow.
+    constexpr uint64_t hz = 54000000, secs = 100ULL * 365 * 24 * 3600;
+    CHECK(counter_to_ms(secs * hz + hz / 2, hz) == secs * 1000 + 500);
 }
 
 // ---------------------------------------------------------------------------
