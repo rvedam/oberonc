@@ -344,13 +344,11 @@ namespace {
 // The mouse word decoded as Input.Mouse does.
 struct MouseState {
     int64_t x, y, keys;
+    bool operator==(const MouseState&) const = default;
 };
 MouseState mouse() {
     int64_t w = HAL_Mouse();
-    return {w % 0x400, (w / 0x1000) % 0x400, (w / 0x1000000) % 8};
-}
-bool operator==(const MouseState& a, const MouseState& b) {
-    return a.x == b.x && a.y == b.y && a.keys == b.keys;
+    return {.x = w % 0x400, .y = (w / 0x1000) % 0x400, .keys = (w / 0x1000000) % 8};
 }
 } // namespace
 
