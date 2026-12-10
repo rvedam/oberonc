@@ -604,6 +604,8 @@ Fix options: put the stack below the page tables, separated by an unmapped 4 KiB
 
 Planned work after the boot smoke tests (504191d), in the order we intend to do it. Update the status column as items move along.
 
+**Paused 2026-12-08** for the C++23 migration; see `cpp23-plan.md`. Kernel work resumes when all its phases are done.
+
 | # | Task | Status |
 |---|---|---|
 | 1 | Coverage-gap tests (compiler execution tests, runtime host tests, coverage build option) | ✅ DONE (2026-12-06) |
@@ -716,11 +718,11 @@ Best-practice gaps (backlog):
 - [ ] **C5** Add `VERBATIM` to the custom commands that lack it, so arguments are quoted the same way on every generator.
 - [ ] **C6** The `kernel` and `project_oberon_kernel` custom targets relink on every build. Link in an `add_custom_command(OUTPUT <elf>)` and make the targets depend on its output.
 - [ ] **C7** `tests/Hello.ll` is generated into the source tree. Generate it in the build tree.
-- [ ] **C8** Set `CMAKE_CXX_EXTENSIONS OFF`; the build uses `-std=gnu++20` today.
+- [x] **C8** Set `CMAKE_CXX_EXTENSIONS OFF`; the build uses `-std=gnu++20` today. Done in 7507031 (C++23 migration phase 1a): `-std=c++23`, checked at configure time.
 - [ ] **C9** Honour `BUILD_TESTING` (from `include(CTest)`): skip Catch2 and the test executables when it is `OFF`.
 - [ ] **C10** `file(GLOB)` without `CONFIGURE_DEPENDS` misses new files until the next manual reconfigure.
 - [ ] **C11** Fetch Catch2 with `FIND_PACKAGE_ARGS` (CMake 3.24), so an installed Catch2 is used and configure works offline.
-- [ ] Minor: `run_kernel` hardcodes `-display none` (use `KERNEL_QEMU_DISPLAY` as `run_project_oberon` does); the `_bare_llvm_versions` list (22 … 14) needs updating as LLVM releases; consider a `CMakePresets.json` for the Debug, ASAN and per-architecture trees.
+- [ ] Minor: `run_kernel` hardcodes `-display none` (use `KERNEL_QEMU_DISPLAY` as `run_project_oberon` does); the `OBERONC_LLVM_VERSIONS` list (22 … 18, since 7507031) needs updating as LLVM releases; consider a `CMakePresets.json` for the Debug, ASAN and per-architecture trees.
 
 From the 2026-11-26 code review of C1–C4. Fixed in the same commit:
 - [x] **LLVM_DEFINITIONS** reached only `oberonc_codegen` (PRIVATE, and as one space-separated string), so `main.cpp` and the codegen tests included LLVM's headers without `-D_GNU_SOURCE -D__STDC_*_MACROS`. Now split with `separate_arguments` and `PUBLIC`.
@@ -729,7 +731,7 @@ From the 2026-11-26 code review of C1–C4. Fixed in the same commit:
 To check on macOS after pulling (couldn't be tested on Linux):
 - [ ] **First full build with `-Werror` under AppleClang / Homebrew clang.** `-Wno-unused-parameter` is gone, so a warning that only Apple's compiler reports now fails the build. Fix the warning; use `-DOBERONC_WERROR=OFF` only to get past it temporarily.
 - [ ] **ASan false positives**: `cmake -B build_asan -DENABLE_ASAN=ON && cmake --build build_asan && ./build_asan/oberonc_tests && ./build_asan/oberonc_codegen_tests`. The test executables are now ASan-instrumented, and Apple's libc++ annotates `std::string`/`std::vector` under ASan while Homebrew's LLVM libraries are not instrumented, so LLVM code filling our containers may trigger false `container-overflow` reports. If it does, set `ASAN_OPTIONS=detect_container_overflow=0` for the tests on `APPLE` (or define `_LIBCPP_HAS_NO_ASAN` on the sanitized targets).
-- [ ] **LLVM probe only knows llvm@18 and llvm-14** (`CMakeLists.txt`, `if(NOT LLVM_DIR)`): it misses Intel Homebrew (`/usr/local/opt/llvm@N`), the unversioned Homebrew `llvm` keg, and LLVM 15–22 on either host, so configure fails there without `-DLLVM_DIR`. Probe the same prefixes and newest-first list as the bare-tool search (`_bare_llvm_versions`). Pre-existing.
+- [x] **LLVM probe only knows llvm@18 and llvm-14** (`CMakeLists.txt`, `if(NOT LLVM_DIR)`): it misses Intel Homebrew (`/usr/local/opt/llvm@N`), the unversioned Homebrew `llvm` keg, and LLVM 15–22 on either host, so configure fails there without `-DLLVM_DIR`. Probe the same prefixes and newest-first list as the bare-tool search (`_bare_llvm_versions`). Pre-existing. Done in 7507031: one newest-first list (22 … 18) for both searches, with the Intel Homebrew prefix and the unversioned keg; older LLVMs are refused.
 - [ ] **Smoke tests and the item 6 macOS check** (tracker item 6): `(cd build && ctest --output-on-failure)` on Apple Silicon.
 
 ### 9. Versioned, cross-platform pre-commit hook — ✅ DONE (2026-12-06)

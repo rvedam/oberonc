@@ -119,8 +119,8 @@ Dead code once LLVM ≥ 18 is required:
 - Test comments about LLVM 14 (test_codegen.cpp:59, 422, 464, 599): keep the
   tests, rewrite the comments.
 - Docs: CLAUDE.md (Linux host compiler line → C++23, the toolchain section,
-  the "Debian's llvm-14 has no ld.lld" note), the memory notes, and the
-  compile-kernel-plan.md probe item marked done.
+  the "Debian's llvm-14 has no ld.lld" note), and the memory notes. (The
+  compile-kernel-plan.md probe item was closed by 1a.)
 
 Verification: the test suite is the safety net. IR output may change only by
 losing redundant bitcasts. Smoke tests must still match the reference
@@ -194,14 +194,14 @@ gets automated CTests; all phases finish before kernel work.)
 
 ## Progress
 
-- [ ] 1a build settings: implemented 2026-12-08. The 5 new tests failed
-  before the change (C++20, LLVM 14, clang 14), and 6 pass after it.
-  Full ctest 149/149 in both the x86_64 (`build/`) and aarch64
-  (`build_aarch64/`) trees, smoke tests included; `-Werror` clean;
-  `build_kernel.sh` checked. Review 2026-12-09: compiler checks moved to
+- [x] 1a build settings: committed 2026-12-09 as 7507031. Implemented
+  2026-12-08. The 5 new tests failed before the change (C++20, LLVM 14,
+  clang 14), and 6 pass after it. Full ctest 149/149 in both the x86_64
+  (`build/`) and aarch64 (`build_aarch64/`) trees, smoke tests included;
+  `-Werror` clean; `build_kernel.sh` checked. Review 2026-12-09: compiler checks moved to
   configure time (see 1a tests); `host_cxx23_floor` and the reworded
   `bare_cxx23_floor` failed first, then passed. Full ctest 146/146 in both
-  trees. Awaiting code review, then commit.
+  trees.
 - [ ] 1b drop LLVM 14
 - [ ] 2.1 - [ ] 2.2 - [ ] 2.3 - [ ] 2.4 - [ ] 2.5 - [ ] 2.6
 - [ ] phase 3 (feature list fixed after Q1)
