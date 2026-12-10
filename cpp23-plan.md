@@ -1,0 +1,207 @@
+# C++23 migration plan
+
+Status: **in progress**: plan accepted 2026-12-08, phase 1a awaiting code review
+
+Goal: build everything (oberonc, host runtime, tests, bare-metal runtime) as
+C++23, replace raw loops with standard algorithms and ranges where that reads
+better, then adopt C++23 language and library features across the codebase.
+This pauses kernel bring-up work (compile-kernel-plan.md); that tracker gets
+a one-line pointer here.
+
+## Decisions (2026-12-08)
+
+- **LLVM ≥ 18 is required.** The probe looks for LLVM 22 down to 18 and stops
+  configure with a clear error for anything older. LLVM 14 support and its
+  workarounds are removed.
+- **The bare-metal runtime keeps `-nostdinc++`.** It moves to `-std=c++23`
+  and takes C++23 *language* features only. Its raw loops stay, because
+  `<algorithm>`/`<ranges>` aren't available there.
+- **Commits:** phase 1 is one or two commits. Phases 2 and 3 get one commit
+  per area (see the tables), each reviewed before it is committed.
+- **All three phases finish before kernel work resumes** (2026-12-08).
+- **macOS is out of scope here**; the user handles Mac issues separately.
+  Phase 3 uses what GCC 14's libstdc++ provides.
+- **Everything is tested**: every change comes with an automated test that
+  fails before it and passes after, including the build-configuration
+  changes (CTest label `build`).
+- Every commit: clang-format 19, `-Werror` clean, full `ctest` (unit, hooks
+  and both smoke tests) passes for x86_64 **and** aarch64 build trees.
+
+## Toolchains after phase 1
+
+| Host | oberonc / host runtime / tests | LLVM linked | bare-metal clang, llc, lld |
+|---|---|---|---|
+| Linux (Debian 13) | GCC 14.2, libstdc++ 14 | 19 (`/usr/lib/llvm-19`) | LLVM 19 |
+| macOS (Apple Silicon) | AppleClang (or Homebrew clang), libc++ | 19 or 18 (Homebrew) | LLVM 19 or 18 |
+
+Checked on Linux (2026-12-08): GCC 14 `-std=c++23` gives
+`__cplusplus == 202302L`; `<expected>`, `<print>`, `views::enumerate` and
+`if consteval` work; **`<mdspan>` is missing** (GCC 15). An LLVM 19 build
+of the current tree passes 143/143 ctest, smoke tests included.
+Clang 14 rejects `-std=c++23`.
+
+**Not checked: macOS.** AppleClang's libc++ may lack some C++23 library
+parts (`<print>`, `views::enumerate`, `ranges::fold_left`, …), depending on
+the Xcode version. Phase 3 therefore uses only features available in **both**
+GCC 14 libstdc++ and the Mac's libc++. The list in phase 3 is provisional
+until it is checked on the Mac (open question 1).
+
+---
+
+## Phase 1: CMake → C++23, LLVM ≥ 18
+
+### 1a. Build settings (one commit, `build:`)
+
+Tests first, both failing before the change:
+- `tests/test_cxx_standard.cpp` (or a case in an existing test file):
+  `static_assert(__cplusplus >= 202302L)`. It fails to compile under C++20.
+- The bare runtime: a `static_assert(__cplusplus >= 202302L)` in
+  `runtime/compat_stdint.hpp` (included by every bare TU), so the kernel
+  build fails under `-std=c++20`.
+- LLVM floor: CTest `llvm_version_floor` (label `build`) configures the
+  project afresh in a scratch directory with an LLVM < 18 and expects
+  "oberonc needs LLVM 18 or newer". It is skipped when no such LLVM is
+  installed.
+- Compilers are checked at configure time, before the build system is
+  generated (decided 2026-12-09: CMake picking a C++23 flag does not mean the
+  compiler implements C++23; clang 14 gets `-std=c++2b`):
+  - Host: `try_compile` of `tests/host_cxx23.cpp` with the project's
+    settings (`__cplusplus >= 202302L`, `__STRICT_ANSI__`, deducing `this`).
+    Failure stops configure, naming `CMAKE_CXX_COMPILER`; the compiler's
+    output goes to `<build>/host_cxx23.log`. CTest `host_cxx23_floor`
+    configures with `-DCMAKE_CXX_COMPILER=<clang++ 14>` and expects it.
+  - Bare: `BARE_CXX` + `BARE_CXXFLAGS` `-fsyntax-only` on
+    `tests/bare_cxx23.cpp` (deducing `this`, which clang 17 and older
+    reject). Failure names `BARE_CXX` and leaves the kernel out, like a
+    missing tool. CTest `bare_cxx23_floor` configures with LLVM 19 but
+    `-DBARE_CXX=<clang++ 14>` (a stale cache) and expects it.
+  - These replace the after-build checks (Catch2 `tests/test_build.cpp`,
+    CTest `bare_cxx_standard`) and the clang-version comparison for
+    `BARE_CXX`. Phase 3 adds the library features it adopts to the host
+    probe.
+- The LLVM floor is checked only at configure time (`FATAL_ERROR` on
+  `LLVM_VERSION_MAJOR`, tested by `llvm_version_floor`). Decided 2026-12-09:
+  no check in the code. The Catch2 case `Build: oberonc links LLVM 18 or
+  newer` and a `static_assert` in `src/codegen.cpp` were both dropped,
+  because they read the same value from the same install after configure
+  had already passed, so they could never fail.
+
+Changes:
+- `CMakeLists.txt:7` `CMAKE_CXX_STANDARD 23` (CMake ≥ 3.20 knows `23`: bump
+  `cmake_minimum_required` from 3.18 to 3.20, after checking the Mac's CMake).
+  Add `set(CMAKE_CXX_EXTENSIONS OFF)` so it is `-std=c++23`, not `gnu++23`.
+- `CMakeLists.txt:22-38` LLVM probe: newest first, the same version list and
+  prefixes as `_bare_llvm_versions` (Homebrew `/opt/homebrew` and
+  `/usr/local`, unversioned keg, `/usr/lib/llvm-N`). This closes the
+  open item in compile-kernel-plan.md "LLVM probe only knows llvm@18 and
+  llvm-14". After `find_package`:
+  `if(LLVM_VERSION_MAJOR LESS 18) message(FATAL_ERROR …)`.
+- `_bare_llvm_versions`: drop 14–17 (bare clang must take `-std=c++23`;
+  clang 17 would too, but this keeps one floor everywhere).
+- `CMakeLists.txt:402` bare flags `-std=c++23`.
+- Existing build trees have `LLVM_DIR`, `BARE_*` cached at LLVM 14. The probe
+  only runs `if(NOT LLVM_DIR)`, so an old tree keeps LLVM 14 and then hits
+  the new FATAL_ERROR, whose message says to reconfigure with
+  `-ULLVM_DIR -UBARE_CC -UBARE_CXX …` or use a fresh build directory. (You
+  deleted `build/`, so this only affects other trees, such as on the Mac.)
+- `build_kernel.sh`: check that it still reads the right tools from the cache
+  (no version assumptions found so far).
+
+### 1b. Drop LLVM 14 code (one commit, `refactor:`)
+
+Dead code once LLVM ≥ 18 is required:
+- `src/codegen.cpp:47-51, 90-95`: the `#if __has_include(<llvm/TargetParser/Host.h>)`
+  branches keep only the LLVM 17+ side.
+- Typed-pointer leftovers (LLVM 18 has only opaque pointers): `castAddrTo`
+  (codegen_gen.cpp:63-71) and the `CreateBitCast(x, ptrTy())` calls
+  (codegen_gen.cpp:322-374, 665, 696, 711, 727-728, 1573) are no-ops. Remove
+  them, and `ptrTy()` becomes `b_->getPtrTy()`.
+- Test comments about LLVM 14 (test_codegen.cpp:59, 422, 464, 599): keep the
+  tests, rewrite the comments.
+- Docs: CLAUDE.md (Linux host compiler line → C++23, the toolchain section,
+  the "Debian's llvm-14 has no ld.lld" note), the memory notes, and the
+  compile-kernel-plan.md probe item marked done.
+
+Verification: the test suite is the safety net. IR output may change only by
+losing redundant bitcasts. Smoke tests must still match the reference
+desktop pixel for pixel.
+
+---
+
+## Phase 2: raw loops → standard library (hosted code only)
+
+Rules:
+- Replace a loop when an algorithm or view says the intent directly: `find`,
+  `any_of`/`all_of`/`none_of`, `ranges::contains` (C++23), `count_if`,
+  `transform`, `copy`, `fill`, `accumulate`/`ranges::fold_left` (C++23),
+  `views::enumerate` / `views::zip` (C++23) instead of index loops,
+  `views::reverse`, `views::split`, `std::erase_if`.
+- **Keep** a loop when the algorithm version is harder to read: loops with
+  several exits, loops that emit LLVM IR in a fixed order with side effects
+  per step, lexer scanning loops that advance a cursor (`while (isDigit(c))`),
+  and parser `while (cur_ == …)` loops, which *are* the grammar's
+  `{ … }` repetitions. Each kept loop is a judgement call that is visible in
+  review.
+- Existing range-`for` loops (≈ 75) are fine as they are unless an algorithm
+  is clearly better (for example a range-`for` that only searches).
+- No behaviour changes. Tests come first only where a loop has no coverage
+  (checked with the coverage build, `-DENABLE_COVERAGE=ON`, before touching
+  the area).
+
+| Commit | Files | Loops (raw / range-for) |
+|---|---|---|
+| 2.1 | `lexer.cpp` | 11 / 0 |
+| 2.2 | `parser.cpp` | 27 / 2 |
+| 2.3 | `codegen.cpp` | 41 / 37 |
+| 2.4 | `codegen_gen.cpp` | 15 / 7 |
+| 2.5 | `main.cpp`, `link.cpp`, `sema.hpp`, `runtime/oberon_runtime.cpp` (hosted) | 9 |
+| 2.6 | tests (`test_run`, `test_runtime`, `test_codegen`, …) | 40 |
+
+(Counted with a grep on 2026-12-08; the bare runtime's ≈ 55 loops are out of
+scope.)
+
+---
+
+## Phase 3: C++23 modernization
+
+Candidate features, to be filtered by the macOS check (open question 1):
+
+| Feature | Where it likely helps |
+|---|---|
+| `std::expected` | Error paths that throw `std::runtime_error` and catch it in the caller (sema/codegen lookups, `main.cpp` file handling). `ParseError` stays an exception. |
+| `std::print` / `std::println` | `main.cpp` and diagnostics output now using `std::cout <<`/`std::format` |
+| Deducing `this` | Paired const/non-const accessors; AST visitors |
+| `std::to_underlying` | `static_cast<int>(TokenKind…)` and similar enum casts |
+| `std::unreachable()` | After exhaustive `switch`es on `TokenKind`/`TypeKind` |
+| `if consteval`, `constexpr` improvements | Lexer tables, `tokenKindName()` |
+| `std::string::contains`, `starts_with` (C++20) | String checks with `find(...) != npos` |
+| `std::ranges::to` | Building containers from views (also used by phase 2) |
+| `[[assume]]` | Bare runtime only, where it measurably helps; otherwise not used |
+| `auto(x)`, `z`/`uz` literals, multidimensional `operator[]` | Where they make something clearer; not applied everywhere just because they exist |
+
+Bare runtime: language features only (`std::unreachable` etc. need headers,
+so no).
+
+Commits are split by area as in phase 2: lexer/parser/AST, codegen,
+main/link/sema, host runtime, bare runtime, tests.
+
+---
+
+## Open questions
+
+None. (Answered 2026-12-08: the Mac is handled separately; the LLVM floor
+gets automated CTests; all phases finish before kernel work.)
+
+## Progress
+
+- [ ] 1a build settings: implemented 2026-12-08. The 5 new tests failed
+  before the change (C++20, LLVM 14, clang 14), and 6 pass after it.
+  Full ctest 149/149 in both the x86_64 (`build/`) and aarch64
+  (`build_aarch64/`) trees, smoke tests included; `-Werror` clean;
+  `build_kernel.sh` checked. Review 2026-12-09: compiler checks moved to
+  configure time (see 1a tests); `host_cxx23_floor` and the reworded
+  `bare_cxx23_floor` failed first, then passed. Full ctest 146/146 in both
+  trees. Awaiting code review, then commit.
+- [ ] 1b drop LLVM 14
+- [ ] 2.1 - [ ] 2.2 - [ ] 2.3 - [ ] 2.4 - [ ] 2.5 - [ ] 2.6
+- [ ] phase 3 (feature list fixed after Q1)

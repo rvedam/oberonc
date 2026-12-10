@@ -37,7 +37,12 @@ cmake -B build -DENABLE_COVERAGE=ON && cmake --build build -j$(nproc)
 
 # Tests for the clang-format pre-commit hook
 (cd build && ctest -L hooks --output-on-failure)
+
+# Build-configuration tests: configure refuses an LLVM < 18 and compilers without C++23
+(cd build && ctest -L build --output-on-failure)
 ```
+
+**Language and LLVM.** Everything is C++23 (`-std=c++23`, no GNU extensions), including the bare-metal runtime. oberonc needs LLVM 18 or newer: configure searches LLVM 22 down to 18 (Homebrew `llvm@N`, Debian/Ubuntu `/usr/lib/llvm-N`, then Homebrew's unversioned `llvm`), or takes `-DLLVM_DIR=`, and stops with an error for an older one. Configure also compiles a small C++23 test file with the host compiler (`tests/host_cxx23.cpp`; failure stops configure) and with `BARE_CXX` (`tests/bare_cxx23.cpp`; failure leaves the kernel out). A build tree configured before this keeps LLVM 14 in its cache: reconfigure with `-ULLVM_DIR -UBARE_CC -UBARE_CXX -UBARE_LD -UBARE_AR`, or use a fresh build directory.
 
 Catch2 v3 is fetched automatically by CMake via `FetchContent` on first configure (requires internet access).
 
@@ -61,7 +66,7 @@ The project implements a **recursive-descent LL(1) parser** for the **Oberon-07*
 
 **Type guard selector `(T)`**: The grammar allows `selector = "(" qualident ")"` inside a designator. To keep LL(1) without extra lookahead, `(` is *not* consumed inside `parseDesignator`. The caller (`parseFactor` / `parseStatement`) handles `(` as `ActualParameters`. The semantic phase distinguishes type guards from procedure calls.
 
-**Linux host compiler**: GCC 14.2 (Debian 13), with full C++20 support including `<format>`; `parser.cpp` builds its error messages with `std::format`.
+**Linux host compiler**: GCC 14.2 (Debian 13) with libstdc++ 14, built as C++23 (`__cplusplus == 202302L`). It has `<expected>`, `<print>`, `std::views::enumerate`/`zip`, `std::ranges::to`/`fold_left`/`contains` and deducing `this`, but **not `<mdspan>`** (GCC 15). It links LLVM 19 (`/usr/lib/llvm-19`).
 
 ### Grammar reference
 
@@ -110,7 +115,7 @@ cmake --build build --target run_project_oberon      # add -DKERNEL_QEMU_DISPLAY
 
 **Toolchain.** All kernel code is cross-compiled with `clang --target=<arch>-none-elf`, Oberon IR goes through `llc -mtriple=<arch>-none-elf`, and the ELF is linked with `ld.lld`. CMake finds the tools and prints them at configure time:
 - `llc` comes from the LLVM oberonc links against (`LLVM_TOOLS_BINARY_DIR`, else `llc-<major>`), so it can always read oberonc's IR.
-- `clang`, `clang++`, `ld.lld` and `llvm-ar` come from the first LLVM found: oberonc's own, then Homebrew `llvm@N` and Debian/Ubuntu `/usr/lib/llvm-N` (newest first), then `-N`-suffixed names on `PATH`. Debian's llvm-14 has no `ld.lld`, so on such a host it comes from a newer LLVM.
+- `clang`, `clang++`, `ld.lld` and `llvm-ar` come from the first LLVM found: oberonc's own, then Homebrew `llvm@N` and Debian/Ubuntu `/usr/lib/llvm-N` (newest first), then `-N`-suffixed names on `PATH`, all for LLVM 22 down to 18. `clang++` must be clang 18 or newer (the runtime is C++23); an older one, usually left in the cache of an old build tree, is reported at configure time like a missing tool.
 - Override any of them with `-DBARE_CC=`, `-DBARE_CXX=`, `-DBARE_LD=`, `-DBARE_AR=` or `-DBARE_LLC=`, and QEMU with `-DQEMU_BIN_<arch>=`. The value can be a full path or a program name on `PATH` (`-DBARE_LD=ld.lld-19`).
 - An automatically found `llc` is looked up again on every configure, so it follows oberonc to a new LLVM. A `-DBARE_LLC=` override is kept, with a warning if its LLVM version differs from oberonc's; `-UBARE_LLC` goes back to automatic.
 

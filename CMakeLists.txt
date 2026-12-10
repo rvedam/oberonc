@@ -1,12 +1,33 @@
-# 3.18: file(CONFIGURE) (bare_arch.stamp); 3.17: cmake -E rm.
-cmake_minimum_required(VERSION 3.18)
+# 3.20: CMAKE_CXX_STANDARD 23; 3.18: file(CONFIGURE) (bare_arch.stamp).
+cmake_minimum_required(VERSION 3.20)
 # C is needed by LLVM's CMake package. The kernel's assembly is built with
 # BARE_CC custom commands, not CMake's ASM language.
 project(oberonc C CXX)
 
-set(CMAKE_CXX_STANDARD 20)
+set(CMAKE_CXX_STANDARD 23)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
+# -std=c++23, not -std=gnu++23.
+set(CMAKE_CXX_EXTENSIONS OFF)
 set(CMAKE_EXPORT_COMPILE_COMMANDS ON)
+
+# CMake knowing a C++23 flag for the compiler (clang 14 gets -std=c++2b) does
+# not mean the compiler implements C++23: compile tests/host_cxx23.cpp with the
+# settings above and stop here, before anything is generated, if it fails.
+try_compile(OBERONC_HOST_CXX23 ${CMAKE_BINARY_DIR}/host_cxx23
+    ${CMAKE_SOURCE_DIR}/tests/host_cxx23.cpp
+    CXX_STANDARD ${CMAKE_CXX_STANDARD}
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS ${CMAKE_CXX_EXTENSIONS}
+    OUTPUT_VARIABLE _host_cxx23_log)
+if(NOT OBERONC_HOST_CXX23)
+    file(WRITE ${CMAKE_BINARY_DIR}/host_cxx23.log "${_host_cxx23_log}")
+    message(FATAL_ERROR
+        "CMAKE_CXX_COMPILER = '${CMAKE_CXX_COMPILER}' cannot compile C++23 "
+        "(${CMAKE_CXX_COMPILER_ID} ${CMAKE_CXX_COMPILER_VERSION}, but GCC 14 or clang 18 "
+        "and newer are needed). Choose another with -DCMAKE_CXX_COMPILER=<path> in a "
+        "fresh build directory. The compiler's output is in "
+        "${CMAKE_BINARY_DIR}/host_cxx23.log")
+endif()
 
 # Warnings for our own targets only (linked PRIVATE into each), not for
 # third-party code such as Catch2.
@@ -19,25 +40,44 @@ if(OBERONC_WERROR)
     target_compile_options(oberonc_warnings INTERFACE -Werror)
 endif()
 
-# ---- LLVM (18 on Homebrew macOS, 14 on Debian/Ubuntu) ----------------------
-# Probe known install prefixes so the user doesn't have to pass -DLLVM_DIR.
+# ---- LLVM 18 or newer ------------------------------------------------------
+# The code generator relies on opaque pointers and the LLVM 17+ API, and the
+# bare-metal runtime is compiled as C++23 by the same LLVM's clang. These are
+# the versions searched for, newest first, here and for the kernel tools below.
+set(OBERONC_LLVM_MIN 18)
+set(OBERONC_LLVM_VERSIONS 22 21 20 19 18)
+# Probe known install prefixes (Homebrew on Apple Silicon and Intel, then
+# Debian/Ubuntu; then Homebrew's unversioned keg) so the user doesn't have to
+# pass -DLLVM_DIR.
 if(NOT LLVM_DIR)
-    foreach(ver 18 14)
-        foreach(probe
-                "/opt/homebrew/opt/llvm@${ver}/lib/cmake/llvm"
-                "/usr/lib/llvm-${ver}/lib/cmake/llvm")
-            if(EXISTS "${probe}/LLVMConfig.cmake")
-                set(LLVM_DIR "${probe}" CACHE PATH "LLVM cmake config dir" FORCE)
-                break()
-            endif()
-        endforeach()
-        if(LLVM_DIR)
+    set(_llvm_probes "")
+    foreach(ver IN LISTS OBERONC_LLVM_VERSIONS)
+        list(APPEND _llvm_probes
+            "/opt/homebrew/opt/llvm@${ver}/lib/cmake/llvm"
+            "/usr/local/opt/llvm@${ver}/lib/cmake/llvm"
+            "/usr/lib/llvm-${ver}/lib/cmake/llvm")
+    endforeach()
+    list(APPEND _llvm_probes
+        "/opt/homebrew/opt/llvm/lib/cmake/llvm"
+        "/usr/local/opt/llvm/lib/cmake/llvm")
+    foreach(probe IN LISTS _llvm_probes)
+        if(EXISTS "${probe}/LLVMConfig.cmake")
+            set(LLVM_DIR "${probe}" CACHE PATH "LLVM cmake config dir" FORCE)
             break()
         endif()
     endforeach()
 endif()
 find_package(LLVM REQUIRED CONFIG)
 message(STATUS "LLVM version: ${LLVM_PACKAGE_VERSION}")
+if(LLVM_VERSION_MAJOR LESS OBERONC_LLVM_MIN)
+    message(FATAL_ERROR
+        "oberonc needs LLVM ${OBERONC_LLVM_MIN} or newer, but LLVM_DIR (${LLVM_DIR}) "
+        "is LLVM ${LLVM_PACKAGE_VERSION}.\n"
+        "Install a newer LLVM (Debian/Ubuntu: apt install llvm-19-dev; macOS: "
+        "brew install llvm@19). In an existing build tree, reconfigure with\n"
+        "  -ULLVM_DIR -UBARE_CC -UBARE_CXX -UBARE_LD -UBARE_AR\n"
+        "or use a fresh build directory.")
+endif()
 message(STATUS "LLVM include dir: ${LLVM_INCLUDE_DIRS}")
 llvm_map_components_to_libnames(LLVM_LIBS
     core support irreader passes nativecodegen mc asmprinter)
@@ -69,7 +109,7 @@ target_compile_definitions(oberonc_codegen PUBLIC ${_llvm_definitions})
 target_link_libraries(oberonc_codegen PUBLIC oberonc_lib ${LLVM_LIBS}
                                       PRIVATE oberonc_warnings)
 
-# ---- Oberon runtime (C++20, extern "C" symbols) ---------------------------
+# ---- Oberon runtime (C++23, extern "C" symbols) ---------------------------
 add_library(oberon_runtime STATIC runtime/oberon_runtime.cpp)
 target_link_libraries(oberon_runtime PRIVATE oberonc_warnings)
 
@@ -234,6 +274,65 @@ add_test(NAME pre_commit_hook
          COMMAND bash "${CMAKE_SOURCE_DIR}/tests/hooks/test_pre_commit.sh")
 set_tests_properties(pre_commit_hook PROPERTIES LABELS hooks)
 
+# ---- Build-configuration tests (label: build) --------------------------------
+# Configuring against an LLVM older than 18 must stop with a clear message.
+# Runs only where such an LLVM is installed (Debian/Ubuntu llvm-14..17,
+# Homebrew llvm@14..17). It configures this project afresh in a scratch
+# directory (cmake --fresh, 3.24+); the LLVM check comes before Catch2 is
+# fetched, so it is quick.
+set(_old_llvm_dir "")
+foreach(v 17 16 15 14)
+    foreach(probe
+            "/usr/lib/llvm-${v}/lib/cmake/llvm"
+            "/opt/homebrew/opt/llvm@${v}/lib/cmake/llvm"
+            "/usr/local/opt/llvm@${v}/lib/cmake/llvm")
+        if(NOT _old_llvm_dir AND EXISTS "${probe}/LLVMConfig.cmake")
+            set(_old_llvm_dir "${probe}")
+        endif()
+    endforeach()
+endforeach()
+if(_old_llvm_dir AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)
+    add_test(NAME llvm_version_floor
+        COMMAND ${CMAKE_COMMAND} --fresh -S ${CMAKE_SOURCE_DIR}
+                -B ${CMAKE_BINARY_DIR}/build_tests/llvm_version_floor
+                -DLLVM_DIR=${_old_llvm_dir})
+    set_tests_properties(llvm_version_floor PROPERTIES
+        LABELS build
+        PASS_REGULAR_EXPRESSION "oberonc needs LLVM 18 or newer")
+
+    # The old LLVM's clang++ compiles no C++23 (clang 17 and older lack
+    # deducing this), which makes it the compiler the next two tests refuse.
+    cmake_path(GET _old_llvm_dir PARENT_PATH _old_llvm_prefix)    # lib/cmake
+    cmake_path(GET _old_llvm_prefix PARENT_PATH _old_llvm_prefix) # lib
+    cmake_path(GET _old_llvm_prefix PARENT_PATH _old_llvm_prefix) # prefix
+    if(EXISTS "${_old_llvm_prefix}/bin/clang++")
+        # A host compiler that cannot build C++23 must stop configure before
+        # the build system is generated.
+        add_test(NAME host_cxx23_floor
+            COMMAND ${CMAKE_COMMAND} --fresh -S ${CMAKE_SOURCE_DIR}
+                    -B ${CMAKE_BINARY_DIR}/build_tests/host_cxx23_floor
+                    -DCMAKE_CXX_COMPILER=${_old_llvm_prefix}/bin/clang++)
+        set_tests_properties(host_cxx23_floor PROPERTIES
+            LABELS build
+            PASS_REGULAR_EXPRESSION "CMAKE_CXX_COMPILER = '[^']*' cannot compile C\\+\\+23")
+
+        # A build tree whose cache still holds an older clang++ as BARE_CXX
+        # (from before LLVM 18 was required) must name it and leave the kernel
+        # out. Catch2 comes from this tree's copy, so nothing is downloaded.
+        add_test(NAME bare_cxx23_floor
+            COMMAND ${CMAKE_COMMAND} --fresh -S ${CMAKE_SOURCE_DIR}
+                    -B ${CMAKE_BINARY_DIR}/build_tests/bare_cxx23_floor
+                    -DBARE_CXX=${_old_llvm_prefix}/bin/clang++
+                    -DFETCHCONTENT_SOURCE_DIR_CATCH2=${catch2_SOURCE_DIR})
+        set_tests_properties(bare_cxx23_floor PROPERTIES
+            LABELS build
+            PASS_REGULAR_EXPRESSION "BARE_CXX = '[^']*' cannot compile the kernel's C\\+\\+23")
+    endif()
+else()
+    message(STATUS "No LLVM older than 18 (or CMake older than 3.24): tests "
+                   "llvm_version_floor, host_cxx23_floor and bare_cxx23_floor are skipped")
+endif()
+
 # ---- Generate Hello.ll from Hello.Mod (needed by all kernel targets) --------
 add_custom_command(
     OUTPUT ${CMAKE_SOURCE_DIR}/tests/Hello.ll
@@ -350,8 +449,7 @@ endif()
 # clang, clang++, ld.lld and llvm-ar may come from any LLVM. Search, best
 # first: LLVM18_BIN if set (deprecated), oberonc's LLVM, then the Homebrew
 # and Debian/Ubuntu installs (newest first), then -N suffixed names on PATH.
-# (Debian's llvm-14 has no ld.lld, so on such hosts it comes from a newer LLVM.)
-set(_bare_llvm_versions 22 21 20 19 18 17 16 15 14)
+set(_bare_llvm_versions ${OBERONC_LLVM_VERSIONS})
 set(_bare_dirs "")
 # Build trees configured for apple-* before 2026-11 have LLVM18_BIN cached at
 # its old default, which the list below searches anyway: only a value the user
@@ -386,6 +484,36 @@ foreach(spec
     find_program(${var} NAMES ${_suffixed} ${tool} NAMES_PER_DIR DOC "${doc}")
 endforeach()
 
+if(BARE_ARCH STREQUAL "aarch64")
+    set(BARE_TRIPLE    "aarch64-none-elf")
+    set(BARE_LLC_MARCH "aarch64")
+    set(BARE_ARCH_FLAGS "")
+    set(QEMU_NAME      "qemu-system-aarch64")
+else()
+    set(BARE_TRIPLE    "x86_64-none-elf")
+    set(BARE_LLC_MARCH "x86-64")
+    # No red zone: exception handlers run on the interrupted stack.
+    set(BARE_ARCH_FLAGS -mno-red-zone)
+    set(QEMU_NAME      "qemu-system-x86_64")
+endif()
+set(QEMU_MACHINE ${BOARD_QEMU_ARGS})
+set(BARE_ARCH_DIR "${CMAKE_SOURCE_DIR}/runtime/arch/${BARE_ARCH}")
+# -nostdinc++ keeps the host's C++ library headers (macOS SDK libc++, which
+# needs OS thread APIs; or Linux libstdc++) out of the bare-metal build.
+# -DOBERON_BARE_C_HEADERS makes compat_stdint.hpp use clang's own freestanding
+# <stdint.h>/<stddef.h> instead.
+set(BARE_CXXFLAGS
+    --target=${BARE_TRIPLE}
+    -std=c++23 -ffreestanding -nostdinc++ -O2 ${BARE_ARCH_FLAGS}
+    -Wall -Wextra -Wpedantic
+    -DOBERON_BARE_C_HEADERS
+    -I${CMAKE_SOURCE_DIR}/runtime
+    -I${BARE_ARCH_DIR})
+# The same warnings-as-errors switch as the host code (OBERONC_WERROR).
+if(OBERONC_WERROR)
+    list(APPEND BARE_CXXFLAGS -Werror)
+endif()
+
 set(_bare_missing "")
 foreach(var BARE_CC BARE_CXX BARE_LD BARE_AR BARE_LLC)
     if(NOT EXISTS "${${var}}")
@@ -394,6 +522,27 @@ foreach(var BARE_CC BARE_CXX BARE_LD BARE_AR BARE_LLC)
         message(STATUS "  ${var}: ${${var}}")
     endif()
 endforeach()
+# The bare-metal runtime is C++23 (-std=c++23). Compile tests/bare_cxx23.cpp
+# with BARE_CXX and BARE_CXXFLAGS; a clang++ that fails it (clang 17 and older,
+# usually left in the cache of a build tree configured before LLVM 18 was
+# required) leaves the kernel out.
+if(EXISTS "${BARE_CXX}")
+    execute_process(
+        COMMAND "${BARE_CXX}" ${BARE_CXXFLAGS} -fsyntax-only
+                "${CMAKE_SOURCE_DIR}/tests/bare_cxx23.cpp"
+        RESULT_VARIABLE _bare_cxx23_result
+        OUTPUT_QUIET ERROR_QUIET)
+    if(NOT _bare_cxx23_result EQUAL 0)
+        execute_process(COMMAND "${BARE_CXX}" --version
+            OUTPUT_VARIABLE _bare_cxx_version ERROR_QUIET)
+        string(REGEX MATCH "^[^\n]*" _bare_cxx_version "${_bare_cxx_version}")
+        string(CONCAT _bare_old_cxx
+            "BARE_CXX = '${BARE_CXX}' cannot compile the kernel's C++23 "
+            "(${_bare_cxx_version}, but clang ${OBERONC_LLVM_MIN} or newer is needed). "
+            "Reconfigure with -UBARE_CXX, or set -DBARE_CXX=<path>")
+        list(APPEND _bare_missing "${_bare_old_cxx}")
+    endif()
+endif()
 if(NOT Python3_Interpreter_FOUND)
     list(APPEND _bare_missing "Python 3 (for tools/mkpodisk.py)")
 endif()
@@ -410,39 +559,9 @@ if(_bare_missing)
         "The compiler and unit tests are not affected.")
 else()
     set(BARE_KERNEL_TARGETS ON CACHE INTERNAL "Kernel targets are configured")
-    if(BARE_ARCH STREQUAL "aarch64")
-        set(BARE_TRIPLE    "aarch64-none-elf")
-        set(BARE_LLC_MARCH "aarch64")
-        set(BARE_ARCH_FLAGS "")
-        set(QEMU_NAME      "qemu-system-aarch64")
-    else()
-        set(BARE_TRIPLE    "x86_64-none-elf")
-        set(BARE_LLC_MARCH "x86-64")
-        # No red zone: exception handlers run on the interrupted stack.
-        set(BARE_ARCH_FLAGS -mno-red-zone)
-        set(QEMU_NAME      "qemu-system-x86_64")
-    endif()
-    set(QEMU_MACHINE ${BOARD_QEMU_ARGS})
-    set(BARE_ARCH_DIR "${CMAKE_SOURCE_DIR}/runtime/arch/${BARE_ARCH}")
     set(BARE_LINKER_SCRIPT "${BARE_BOARD_DIR}/kernel.ld")
     # build_kernel.sh links with the same script.
     set(BARE_LINKER_SCRIPT "${BARE_LINKER_SCRIPT}" CACHE INTERNAL "Board linker script")
-
-    # -nostdinc++ keeps the host's C++ library headers (macOS SDK libc++,
-    # which needs OS thread APIs; or Linux libstdc++) out of the bare-metal
-    # build. -DOBERON_BARE_C_HEADERS makes compat_stdint.hpp use clang's own
-    # freestanding <stdint.h>/<stddef.h> instead.
-    set(BARE_CXXFLAGS
-        --target=${BARE_TRIPLE}
-        -std=c++20 -ffreestanding -nostdinc++ -O2 ${BARE_ARCH_FLAGS}
-        -Wall -Wextra -Wpedantic
-        -DOBERON_BARE_C_HEADERS
-        -I${CMAKE_SOURCE_DIR}/runtime
-        -I${BARE_ARCH_DIR})
-    # The same warnings-as-errors switch as the host code (OBERONC_WERROR).
-    if(OBERONC_WERROR)
-        list(APPEND BARE_CXXFLAGS -Werror)
-    endif()
     # Rewritten only when the target triple or the board changes, so
     # switching KERNEL_ARCH or KERNEL_BOARD in an existing build tree
     # rebuilds every object instead of reusing the other one's.
