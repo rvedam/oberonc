@@ -175,6 +175,27 @@ Also in 2.3 (added 2026-12-13, found while reviewing 1b), as its own
 - No behaviour change: verify with the byte-for-byte IR comparison used for
   1b, plus full ctest in both trees.
 
+Alongside 2.4 (added 2026-12-13, found while reviewing 1b), as its own
+`refactor:` commit, separate from the loop changes: dispatch tables for the
+intrinsics and built-ins in `codegen_gen.cpp`.
+- Replace the `if (d.ident == "…")` chains with `static constexpr` tables of
+  name, argument count and pointer to member function, and one small
+  `CodeGen` method per intrinsic. No Strategy class hierarchy: the set is
+  fixed and the handlers have no state of their own.
+- Four places: `genSysCallVal` (SYSTEM functions, about 160 lines, gains the
+  most), `genSysCall` (SYSTEM procedures), the built-in procedures in
+  `genCall` (`INC`, `DEC`, `INCL`, `EXCL`, `ASSERT`, `LED`, `NEW`) and the
+  built-in functions (`ABS`, `ODD`, `LEN`, `ORD`, …). `INC`/`DEC` and
+  `INCL`/`EXCL` are near-duplicates and can share a handler per pair.
+- Keep today's argument-count behaviour: a built-in with the wrong count
+  falls through to the normal call path, and some SYSTEM stubs (`COND`, `H`,
+  `REG`) do not check their count. Before the change, add tests for any of
+  these cases that have none.
+- The result types are found by a separate set of name checks (near
+  `codegen_gen.cpp:552`); decide then whether they belong in the same tables.
+- Verify as for the 2.3 item: byte-for-byte IR comparison and full ctest in
+  both trees.
+
 ---
 
 ## Phase 3: C++23 modernization
@@ -230,4 +251,6 @@ gets automated CTests; all phases finish before kernel work.)
   `-Werror` clean. Rebuilt from scratch and reviewed 2026-12-13, 159/159 in
   both trees again.
 - [ ] 2.1 - [ ] 2.2 - [ ] 2.3 - [ ] 2.4 - [ ] 2.5 - [ ] 2.6
+- [ ] `declareRuntime` helper (with 2.3)
+- [ ] intrinsic dispatch tables (with 2.4)
 - [ ] phase 3 (feature list fixed after Q1)
