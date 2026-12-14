@@ -56,9 +56,8 @@ static std::string tryCompile(const std::string& src, const std::string& modDir 
 // tryCompile()-based test while still failing on a real module. Use this
 // helper for tests asserting that emitted IR is actually valid.
 //
-// The emitted text is also parsed back, as llc does: under LLVM 14 the
-// verifier does not check a load's type against its pointer operand's
-// pointee type, but the IR parser rejects the mismatch.
+// The emitted text is also parsed back, as llc does, so IR that the
+// verifier accepts but the IR parser rejects fails here too.
 static std::string tryCompileVerify(const std::string& src,
                                     const std::string& modDir = TEST_MODULE_DIR) {
     try {
@@ -89,8 +88,8 @@ static std::string tryCompileVerify(const std::string& src,
 }
 
 // Run tryCompileVerify(src) in a forked child process. With an
-// assertion-enabled LLVM build, a typed-pointer mismatch aborts the process
-// instead of throwing; the fork confines that to the one test. Returns ""
+// assertion-enabled LLVM build, invalid IR can abort the process inside
+// LLVM instead of throwing; the fork confines that to the one test. Returns ""
 // on success, otherwise the child's error text (sent back through a pipe)
 // or a description of how the child died.
 static std::string tryCompileVerifyInChild(const std::string& src) {
@@ -418,8 +417,8 @@ END CharTest.
 // element — correct for an open-array actual parameter, wrong as the plain
 // RHS of `:=`. Found compiling project-oberon/Modules.Mod
 // (`importing := name`). Uses tryCompileVerify() because the defect builds
-// "successfully" under generate() alone; only llvm::verifyModule catches the
-// type mismatch under typed-pointer LLVM 14.
+// "successfully" under generate() alone. (It was found under typed-pointer
+// LLVM 14, where only llvm::verifyModule caught the type mismatch.)
 // -----------------------------------------------------------------------
 
 TEST_CASE("Array assignment: fixed ARRAY OF CHAR copies bytes, not a pointer", "[codegen][array]") {
@@ -460,11 +459,11 @@ END ArrayAssignTest2.
 // field GEP uses the larger, derived struct type on a pointer to the base
 // struct. Found in project-oberon/Oberon.Mod's HandleFiller.
 //
-// How the bug shows up depends on the code path: the VAR-parameter case
-// trips an assertion in LLVM's inline IRBuilder code (the llvm-14 headers
-// are built with assertions on) and aborts with SIGABRT; the pointer case
-// emits IR that the IR parser (and llc-14) rejects. The compile runs in a
-// forked child so an abort fails only this test.
+// Under typed-pointer LLVM 14 the VAR-parameter case tripped an assertion
+// in LLVM's inline IRBuilder code and aborted with SIGABRT, and the pointer
+// case emitted IR that the IR parser rejected. With opaque pointers the
+// tests check that the narrowed field access still compiles to valid IR.
+// The compile runs in a forked child so an abort fails only this test.
 // -----------------------------------------------------------------------
 
 TEST_CASE("CASE type guard: field access on narrowed VAR parameter does not abort",
@@ -595,10 +594,9 @@ END ExprGuardTest.
 
 // -----------------------------------------------------------------------
 // Runtime type-test helpers (__oberon_is, __oberon_ptrtag) must emit IR
-// that typed-pointer LLVM accepts: loading an i8* from an i8* address needs
-// the address bitcast to i8** first. Opaque-pointer LLVM (18) hides this;
-// llc-14 rejected Oberon/MenuViewers/TextFrames/Edit/System with
-// "explicit pointee type doesn't match operand's pointee type".
+// that parses back. (Under typed-pointer LLVM 14 they needed a bitcast to
+// i8** before each load, and llc-14 rejected Oberon/MenuViewers/TextFrames/
+// Edit/System without it; with opaque pointers the load takes the ptr as is.)
 // -----------------------------------------------------------------------
 
 TEST_CASE("Type test: IS on records and pointers emits parseable IR", "[codegen][case]") {

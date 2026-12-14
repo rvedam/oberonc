@@ -61,16 +61,6 @@ OberonTypePtr CodeGen::typeOfDesig(const Designator& d) {
 }
 
 // -----------------------------------------------------------------------
-// Reinterpret an address as pointing to ty (for type guards and narrowing).
-// Typed-pointer LLVM needs the cast before a load or field GEP with ty's
-// layout; with opaque pointers the types already match and this is a no-op.
-// -----------------------------------------------------------------------
-llvm::Value* CodeGen::castAddrTo(llvm::Value* addr, const OberonTypePtr& ty, const char* name) {
-    llvm::Type* want = llvm::PointerType::get(toLLVM(ty), 0);
-    return addr->getType() == want ? addr : b_->CreateBitCast(addr, want, name);
-}
-
-// -----------------------------------------------------------------------
 // Address generator  – returns a pointer to the location + its type
 // -----------------------------------------------------------------------
 CodeGen::AddrResult CodeGen::genAddr(const Designator& d, size_t maxSelectors) {
@@ -156,13 +146,10 @@ CodeGen::AddrResult CodeGen::genAddr(const Designator& d, size_t maxSelectors) {
             base = b_->CreateLoad(toLLVM(ty), base, "deref");
             ty = ty->ptrBase;
         } else if (auto* tgs = std::get_if<TypeGuardSelector>(&sel)) {
-            // Type guard v(T): reinterpret the current base as a pointer to T.
-            // Emit a bitcast so subsequent field GEPs use T's struct layout.
-            OberonTypePtr g = resolveTypeName(tgs->module, tgs->qualident);
-            if (g) {
-                base = castAddrTo(base, g, "typeguard");
+            // Type guard v(T): the address stays; subsequent field GEPs use
+            // T's struct layout.
+            if (OberonTypePtr g = resolveTypeName(tgs->module, tgs->qualident))
                 ty = g;
-            }
         }
     }
 
@@ -317,10 +304,8 @@ llvm::Value* CodeGen::genExpr(const Expr& e) {
                             return llvm::ConstantInt::get(llvm::Type::getInt64Ty(ctx_), INT64_MAX);
                         return n;
                     };
-                    auto* c =
-                        b_->CreateCall(getRuntimeHelper("__oberon_strcmp"),
-                                       {b_->CreateBitCast(l, ptrTy()), bound(*be->left, lt),
-                                        b_->CreateBitCast(r, ptrTy()), bound(*be->right, rt)});
+                    auto* c = b_->CreateCall(getRuntimeHelper("__oberon_strcmp"),
+                                             {l, bound(*be->left, lt), r, bound(*be->right, rt)});
                     auto* z = llvm::ConstantInt::get(c->getType(), 0);
                     switch (be->op) {
                     case BinaryOp::Eq:
@@ -365,14 +350,11 @@ llvm::Value* CodeGen::genExpr(const Expr& e) {
             r = coerce(r, tgtTy);
         };
 
-        // Reconcile for comparisons: pointer mismatches → i8*; ints → common width.
+        // Reconcile for comparisons: ints → common width (pointers are all ptr).
         auto reconcile = [&]() -> std::pair<llvm::Value*, llvm::Value*> {
             llvm::Value *l = lhs, *r = rhs;
-            if (l->getType()->isPointerTy() && r->getType()->isPointerTy()) {
-                if (l->getType() == r->getType())
-                    return {l, r};
-                return {b_->CreateBitCast(l, ptrTy()), b_->CreateBitCast(r, ptrTy())};
-            }
+            if (l->getType()->isPointerTy() && r->getType()->isPointerTy())
+                return {l, r};
             if (l->getType()->isIntegerTy() && r->getType()->isIntegerTy()) {
                 if (l->getType()->isIntegerTy(1) && r->getType()->isIntegerTy(1))
                     return {l, r};
@@ -693,7 +675,7 @@ llvm::Value* CodeGen::genRecordTag(const Designator& d, const OberonTypePtr& sta
     if (n > 0 && std::holds_alternative<DerefSelector>(d.selectors[n - 1])) {
         auto [pa, pty] = genAddr(d, n - 1);
         auto* p = b_->CreateLoad(toLLVM(pty), pa, "p");
-        return b_->CreateCall(getRuntimeHelper("__oberon_ptrtag"), {b_->CreateBitCast(p, ptrTy())});
+        return b_->CreateCall(getRuntimeHelper("__oberon_ptrtag"), {p});
     }
     // Otherwise the dynamic type is the static type.
     OberonTypePtr t = staticTy;
@@ -708,7 +690,7 @@ llvm::Value* CodeGen::genIsTest(const Designator& d, const OberonTypePtr& target
     llvm::Value* tag;
     if (ty && ty->kind == TypeKind::Pointer) {
         auto* p = b_->CreateLoad(toLLVM(ty), addr, "p");
-        tag = b_->CreateCall(getRuntimeHelper("__oberon_ptrtag"), {b_->CreateBitCast(p, ptrTy())});
+        tag = b_->CreateCall(getRuntimeHelper("__oberon_ptrtag"), {p});
     } else {
         tag = genRecordTag(d, ty);
     }
@@ -725,7 +707,6 @@ llvm::Function* CodeGen::getRuntimeHelper(const std::string& name) {
     auto* i64 = llvm::Type::getInt64Ty(ctx_);
     auto* i1 = llvm::Type::getInt1Ty(ctx_);
     auto* p = ptrTy();
-    auto* pp = llvm::PointerType::get(p, 0); // i8** (just ptr when opaque)
     llvm::IRBuilder<> b(ctx_);
     auto mk = [&](llvm::Type* ret, std::vector<llvm::Type*> ps) {
         auto* fn = llvm::Function::Create(llvm::FunctionType::get(ret, ps, false),
@@ -790,7 +771,7 @@ llvm::Function* CodeGen::getRuntimeHelper(const std::string& name) {
         t->addIncoming(fn->getArg(0), entry);
         b.CreateCondBr(b.CreateIsNull(t), no, chk);
         b.SetInsertPoint(chk);
-        auto* next = b.CreateLoad(p, b.CreateBitCast(t, pp)); // td->base is the first field
+        auto* next = b.CreateLoad(p, t); // td->base is the first field
         t->addIncoming(next, chk);
         b.CreateCondBr(b.CreateICmpEQ(t, fn->getArg(1)), yes, loop);
         b.SetInsertPoint(yes);
@@ -800,7 +781,7 @@ llvm::Function* CodeGen::getRuntimeHelper(const std::string& name) {
         return fn;
     }
     if (name == "__oberon_ptrtag") {
-        // i8* ptrtag(p): NIL → NIL, else the descriptor stored at p - 8
+        // ptr ptrtag(p): NIL → NIL, else the descriptor stored at p - 8
         auto* fn = mk(p, {p});
         auto* entry = llvm::BasicBlock::Create(ctx_, "entry", fn);
         auto* load = llvm::BasicBlock::Create(ctx_, "load", fn);
@@ -809,7 +790,7 @@ llvm::Function* CodeGen::getRuntimeHelper(const std::string& name) {
         b.CreateCondBr(b.CreateIsNull(fn->getArg(0)), nil, load);
         b.SetInsertPoint(load);
         auto* hdr = b.CreateGEP(i8, fn->getArg(0), llvm::ConstantInt::get(i64, -8));
-        b.CreateRet(b.CreateLoad(p, b.CreateBitCast(hdr, pp)));
+        b.CreateRet(b.CreateLoad(p, hdr));
         b.SetInsertPoint(nil);
         b.CreateRet(llvm::ConstantPointerNull::get(p));
         return fn;
@@ -844,7 +825,6 @@ llvm::Value* CodeGen::genSysCallVal(const DesignatorExpr& de) {
     auto* i64 = llvm::Type::getInt64Ty(ctx_);
     auto* i32 = llvm::Type::getInt32Ty(ctx_);
     auto* it = intTy();
-    auto* i8p = llvm::PointerType::get(llvm::Type::getInt8Ty(ctx_), 0);
 
     // ADR(v) → INTEGER  — address of variable v
     // ADR($hh hh...$) → INTEGER — address of inline byte array constant
@@ -881,8 +861,7 @@ llvm::Value* CodeGen::genSysCallVal(const DesignatorExpr& de) {
                 auto* gv =
                     new llvm::GlobalVariable(*llvmMod_, arrTy, /*isConst=*/true,
                                              llvm::GlobalValue::PrivateLinkage, cArr, ".hexbytes");
-                auto* ptr = b_->CreateBitCast(gv, i8p);
-                return b_->CreatePtrToInt(ptr, it, "adr");
+                return b_->CreatePtrToInt(gv, it, "adr");
             }
         }
         auto* de2 = dynamic_cast<const DesignatorExpr*>(args[0].get());
@@ -892,8 +871,7 @@ llvm::Value* CodeGen::genSysCallVal(const DesignatorExpr& de) {
         if (de2->desig->selectors.empty() && de2->desig->module.empty()) {
             std::string fname = modName_ + "_" + de2->desig->ident;
             if (auto* fn = llvmMod_->getFunction(fname)) {
-                auto* fptr = b_->CreateBitCast(fn, i8p);
-                return b_->CreatePtrToInt(fptr, it, "adr");
+                return b_->CreatePtrToInt(fn, it, "adr");
             }
         }
         auto [addr, _] = genAddr(*de2->desig);
@@ -918,7 +896,7 @@ llvm::Value* CodeGen::genSysCallVal(const DesignatorExpr& de) {
             error("SYSTEM.BIT requires two arguments");
         auto* a = coerce(genExpr(*args[0]), i64);
         auto* n = coerce(genExpr(*args[1]), i32);
-        auto* ptr = b_->CreateIntToPtr(a, llvm::PointerType::get(i32, 0));
+        auto* ptr = b_->CreateIntToPtr(a, ptrTy());
         auto* word = b_->CreateLoad(i32, ptr, "bit.word");
         auto* shifted = b_->CreateLShr(word, n, "bit.sh");
         auto* bit = b_->CreateAnd(shifted, llvm::ConstantInt::get(i32, 1));
@@ -997,7 +975,6 @@ llvm::Value* CodeGen::genSysCallVal(const DesignatorExpr& de) {
         return llvm::ConstantInt::get(it, 0);
     }
 
-    (void)i8p;
     error("unknown SYSTEM function: " + d.ident);
 }
 
@@ -1008,7 +985,7 @@ void CodeGen::genSysCall(const ProcCallStmt& s) {
     auto& d = *s.desig;
     auto& args = *s.args;
     auto* i64 = llvm::Type::getInt64Ty(ctx_);
-    auto* i8p = llvm::PointerType::get(llvm::Type::getInt8Ty(ctx_), 0);
+    auto* p = ptrTy();
 
     // GET(a, v)  —  v := mem[a]
     if (d.ident == "GET") {
@@ -1021,7 +998,7 @@ void CodeGen::genSysCall(const ProcCallStmt& s) {
             error("SYSTEM.GET second argument must be a variable");
         auto [varAddr, varTy] = genAddr(*de2->desig);
         llvm::Type* lt = toLLVM(varTy);
-        auto* ptr = b_->CreateIntToPtr(addr, llvm::PointerType::get(lt, 0));
+        auto* ptr = b_->CreateIntToPtr(addr, p);
         auto* val = b_->CreateLoad(lt, ptr, "get");
         b_->CreateStore(val, varAddr);
         return;
@@ -1038,7 +1015,7 @@ void CodeGen::genSysCall(const ProcCallStmt& s) {
         else if (val->getType()->isIntegerTy() &&
                  val->getType()->getIntegerBitWidth() > intTy()->getBitWidth())
             val = coerce(val, intTy()); // INTEGER: one word
-        auto* ptr = b_->CreateIntToPtr(addr, llvm::PointerType::get(val->getType(), 0));
+        auto* ptr = b_->CreateIntToPtr(addr, p);
         b_->CreateStore(val, ptr);
         return;
     }
@@ -1047,8 +1024,8 @@ void CodeGen::genSysCall(const ProcCallStmt& s) {
     if (d.ident == "COPY") {
         if (args.size() != 3)
             error("SYSTEM.COPY requires three arguments");
-        auto* src = b_->CreateIntToPtr(coerce(genExpr(*args[0]), i64), i8p);
-        auto* dst = b_->CreateIntToPtr(coerce(genExpr(*args[1]), i64), i8p);
+        auto* src = b_->CreateIntToPtr(coerce(genExpr(*args[0]), i64), p);
+        auto* dst = b_->CreateIntToPtr(coerce(genExpr(*args[1]), i64), p);
         auto* nbytes = b_->CreateMul(coerce(genExpr(*args[2]), i64),
                                      llvm::ConstantInt::get(i64, intTy()->getBitWidth() / 8));
         b_->CreateMemCpy(dst, llvm::MaybeAlign(1), src, llvm::MaybeAlign(1), nbytes);
@@ -1169,8 +1146,7 @@ llvm::Value* CodeGen::genCallVal(const DesignatorExpr& de) {
         // A record guard reads the variable with T's layout; a pointer guard
         // reinterprets the pointer value.
         if (guardType->kind == TypeKind::Record)
-            return b_->CreateLoad(toLLVM(guardType), castAddrTo(addr, guardType, "typeguard.addr"),
-                                  "typeguard");
+            return b_->CreateLoad(toLLVM(guardType), addr, "typeguard");
         llvm::Value* val = b_->CreateLoad(toLLVM(baseTy), addr, "tg_val");
         return coerce(val, toLLVM(guardType));
     }
@@ -1569,12 +1545,10 @@ void CodeGen::genCall(const ProcCallStmt& s) {
         auto* i64 = llvm::Type::getInt64Ty(ctx_);
         auto* sizeVal = llvm::ConstantInt::get(i64, sz + 8);
         auto* raw = b_->CreateCall(extFuncs_.at("Oberon_NEW"), {sizeVal});
-        b_->CreateStore(tdRef(ptrTy->ptrBase),
-                        b_->CreateBitCast(raw, llvm::PointerType::get(this->ptrTy(), 0)));
+        b_->CreateStore(tdRef(ptrTy->ptrBase), raw);
         auto* obj =
             b_->CreateGEP(llvm::Type::getInt8Ty(ctx_), raw, llvm::ConstantInt::get(i64, 8), "obj");
-        auto* typed = b_->CreateBitCast(obj, llvm::PointerType::get(baseLLVM, 0));
-        b_->CreateStore(coerce(typed, toLLVM(ptrTy)), ptrAddr);
+        b_->CreateStore(obj, ptrAddr);
         return;
     }
 
@@ -1725,14 +1699,11 @@ void CodeGen::genCase(const CaseStmt& s) {
             b_->CreateCondBr(cond, armBB, nextBB);
 
             b_->SetInsertPoint(armBB);
-            // Narrow v to the CASE branch's type. Its address must be retyped
-            // too: it still points to the base type, and a field GEP with the
-            // larger narrowed struct type would not match under typed pointers.
+            // Narrow v to the CASE branch's type; its address stays the same.
             Symbol saved;
             if (sym) {
                 saved = *sym;
                 sym->type = guardType;
-                sym->llvmVal = castAddrTo(sym->llvmVal, guardType, "case.narrow");
             }
             genStmts(arm.body);
             if (sym)

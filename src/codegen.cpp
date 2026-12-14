@@ -9,11 +9,7 @@
 #include <llvm/IR/Verifier.h>
 #include <llvm/IR/LegacyPassManager.h>
 #include <llvm/Support/FileSystem.h>
-#if __has_include(<llvm/TargetParser/Host.h>) // LLVM 17+
 #include <llvm/TargetParser/Host.h>
-#else
-#include <llvm/Support/Host.h>
-#endif
 #include <llvm/Support/TargetSelect.h>
 #include <llvm/MC/TargetRegistry.h>
 #include <llvm/Target/TargetMachine.h>
@@ -44,11 +40,7 @@ CodeGen::CodeGen(const std::string& moduleName)
         throw std::runtime_error("LLVM target lookup failed: " + err);
 
     llvm::TargetOptions opt;
-#if __has_include(<llvm/TargetParser/Host.h>) // LLVM 17+
     auto rm = std::optional<llvm::Reloc::Model>(llvm::Reloc::PIC_);
-#else // LLVM 14
-    auto rm = llvm::Optional<llvm::Reloc::Model>(llvm::Reloc::PIC_);
-#endif
     tm_.reset(target->createTargetMachine(targetTriple, "generic", "", opt, rm));
     llvmMod_->setTargetTriple(targetTriple);
     llvmMod_->setDataLayout(tm_->createDataLayout());
@@ -87,11 +79,7 @@ void CodeGen::writeObject(const std::string& path) {
         throw std::runtime_error("cannot open object output: " + ec.message());
 
     llvm::legacy::PassManager pm;
-#if __has_include(<llvm/TargetParser/Host.h>) // LLVM 17+
     if (tm_->addPassesToEmitFile(pm, dest, nullptr, llvm::CodeGenFileType::ObjectFile))
-#else // LLVM 14
-    if (tm_->addPassesToEmitFile(pm, dest, nullptr, llvm::CGFT_ObjectFile))
-#endif
         throw std::runtime_error("LLVM cannot emit object file for this target");
 
     pm.run(*llvmMod_);
@@ -127,9 +115,6 @@ llvm::Value* CodeGen::coerce(llvm::Value* v, llvm::Type* tgt) {
     // Null pointer to any pointer type
     if (tgt->isPointerTy() && llvm::isa<llvm::ConstantPointerNull>(v))
         return llvm::ConstantPointerNull::get(llvm::cast<llvm::PointerType>(tgt));
-    // Pointer → pointer bitcast
-    if (v->getType()->isPointerTy() && tgt->isPointerTy())
-        return b_->CreateBitCast(v, tgt);
     // Integer widen/narrow. BOOLEAN (i1), CHAR and BYTE (i8) are unsigned and
     // zero-extend; INTEGER widens with sign extension.
     if (v->getType()->isIntegerTy() && tgt->isIntegerTy()) {
@@ -161,7 +146,7 @@ llvm::Type* CodeGen::realTy() {
 }
 
 llvm::PointerType* CodeGen::ptrTy() {
-    return llvm::PointerType::get(llvm::Type::getInt8Ty(ctx_), 0);
+    return llvm::PointerType::get(ctx_, 0);
 }
 
 std::vector<ProcParam> CodeGen::paramsOf(const FormalParameters* fp) {
@@ -197,7 +182,7 @@ void CodeGen::formalLLVMTypes(const std::vector<Formal>& fs, std::vector<llvm::T
     for (auto& f : fs) {
         bool open = f.hidden == Hidden::Len;
         llvm::Type* lt = open ? toLLVM(f.type->elem) : toLLVM(f.type);
-        out.push_back(f.byRef ? llvm::PointerType::get(lt, 0) : lt);
+        out.push_back(f.byRef ? ptrTy() : lt);
         if (f.hidden == Hidden::Len)
             out.push_back(llvm::Type::getInt64Ty(ctx_));
         if (f.hidden == Hidden::Tag)
@@ -354,12 +339,12 @@ llvm::Type* CodeGen::toLLVM(OberonTypePtr t) {
         break;
     case TypeKind::Nil:
     case TypeKind::String:
-        result = llvm::PointerType::get(llvm::Type::getInt8Ty(ctx_), 0);
+        result = ptrTy();
         break;
     case TypeKind::Array:
         if (t->isOpen)
             // Open arrays passed as raw element pointer
-            result = llvm::PointerType::get(toLLVM(t->elem), 0);
+            result = ptrTy();
         else
             result = llvm::ArrayType::get(toLLVM(t->elem), static_cast<uint64_t>(t->length));
         break;
@@ -378,13 +363,8 @@ llvm::Type* CodeGen::toLLVM(OberonTypePtr t) {
         break;
     }
     case TypeKind::Pointer:
-        if (t->ptrBase)
-            result = llvm::PointerType::get(toLLVM(t->ptrBase), 0);
-        else
-            result = llvm::PointerType::get(llvm::Type::getInt8Ty(ctx_), 0);
-        break;
     case TypeKind::Procedure:
-        result = llvm::PointerType::get(toLLVMFunctionType(t), 0);
+        result = ptrTy();
         break;
     }
     if (result)
@@ -464,8 +444,6 @@ void CodeGen::fillTypeDecls(const std::vector<TypeDecl>& decls) {
             auto it = typeTable_.find(ot->ptrBaseName);
             if (it != typeTable_.end()) {
                 ot->ptrBase = it->second;
-                // Update LLVM type cache for this pointer
-                llvmTypeCache_[ot.get()] = llvm::PointerType::get(toLLVM(ot->ptrBase), 0);
             }
         }
     }
@@ -477,14 +455,13 @@ void CodeGen::fillTypeDecls(const std::vector<TypeDecl>& decls) {
 // -----------------------------------------------------------------------
 void CodeGen::genImports(const std::vector<ImportEntry>& imports) {
     auto* voidTy = llvm::Type::getVoidTy(ctx_);
-    auto* i8Ptr = llvm::PointerType::get(llvm::Type::getInt8Ty(ctx_), 0);
+    auto* p = ptrTy();
     auto* i64 = llvm::Type::getInt64Ty(ctx_);
-    auto* i64Ptr = llvm::PointerType::get(i64, 0);
     auto* dbl = llvm::Type::getDoubleTy(ctx_);
 
     // Always declare Oberon_NEW (used by the NEW() built-in)
     {
-        auto* ft = llvm::FunctionType::get(i8Ptr, {i64}, false);
+        auto* ft = llvm::FunctionType::get(p, {i64}, false);
         extFuncs_["Oberon_NEW"] = llvm::Function::Create(ft, llvm::Function::ExternalLinkage,
                                                          "Oberon_NEW", llvmMod_.get());
     }
@@ -506,7 +483,7 @@ void CodeGen::genImports(const std::vector<ImportEntry>& imports) {
                     llvm::Function::Create(ft, llvm::Function::ExternalLinkage, fn, llvmMod_.get());
                 extFuncs_[std::string(fn)] = f;
             };
-            decl("Out_String", llvm::FunctionType::get(voidTy, {i8Ptr}, false));
+            decl("Out_String", llvm::FunctionType::get(voidTy, {p}, false));
             decl("Out_Ln", llvm::FunctionType::get(voidTy, {}, false));
             decl("Out_Int", llvm::FunctionType::get(voidTy, {i64, i64}, false));
             decl("Out_Real", llvm::FunctionType::get(voidTy, {dbl, i64}, false));
@@ -516,22 +493,19 @@ void CodeGen::genImports(const std::vector<ImportEntry>& imports) {
                 extFuncs_[std::string(fn)] =
                     llvm::Function::Create(ft, llvm::Function::ExternalLinkage, fn, llvmMod_.get());
             };
-            decl("In_Int", llvm::FunctionType::get(voidTy, {i64Ptr}, false));
-            decl("In_Real",
-                 llvm::FunctionType::get(voidTy, {llvm::PointerType::get(dbl, 0)}, false));
-            decl("In_Char",
-                 llvm::FunctionType::get(
-                     voidTy, {llvm::PointerType::get(llvm::Type::getInt8Ty(ctx_), 0)}, false));
+            decl("In_Int", llvm::FunctionType::get(voidTy, {p}, false));
+            decl("In_Real", llvm::FunctionType::get(voidTy, {p}, false));
+            decl("In_Char", llvm::FunctionType::get(voidTy, {p}, false));
             // With --int32, INTEGER and REAL variables are narrower than the
             // runtime's int64_t*/double* parameters: call through private
             // wrappers that read into a full-width temporary and narrow it.
             if (int32_) {
                 auto wrap = [&](const char* name, llvm::Type* wide, llvm::Type* narrow) {
                     llvm::Function* rt = extFuncs_[name];
-                    auto* fn = llvm::Function::Create(
-                        llvm::FunctionType::get(voidTy, {llvm::PointerType::get(narrow, 0)}, false),
-                        llvm::Function::InternalLinkage, std::string(name) + "_narrow",
-                        llvmMod_.get());
+                    auto* fn =
+                        llvm::Function::Create(llvm::FunctionType::get(voidTy, {p}, false),
+                                               llvm::Function::InternalLinkage,
+                                               std::string(name) + "_narrow", llvmMod_.get());
                     llvm::IRBuilder<> b(llvm::BasicBlock::Create(ctx_, "entry", fn));
                     auto* tmp = b.CreateAlloca(wide);
                     b.CreateStore(llvm::Constant::getNullValue(wide), tmp);
@@ -771,8 +745,6 @@ void CodeGen::loadModuleInterface(const std::string& alias, const std::string& m
             } else if (stub->kind == TypeKind::Pointer) {
                 stub->ptrBase = filled->ptrBase;
                 stub->ptrBaseName = filled->ptrBaseName;
-                if (stub->ptrBase)
-                    llvmTypeCache_[stub.get()] = llvm::PointerType::get(toLLVM(stub->ptrBase), 0);
             } else if (stub->kind == TypeKind::Procedure) {
                 stub->params = std::move(filled->params);
                 stub->retType = std::move(filled->retType);
@@ -895,7 +867,6 @@ void CodeGen::loadModuleInterface(const std::string& alias, const std::string& m
             it = typeTable_.find(ot->ptrBaseName);
         if (it != typeTable_.end()) {
             ot->ptrBase = it->second;
-            llvmTypeCache_[ot.get()] = llvm::PointerType::get(toLLVM(ot->ptrBase), 0);
         }
     }
 }

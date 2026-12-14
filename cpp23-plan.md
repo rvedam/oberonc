@@ -160,6 +160,21 @@ Rules:
 (Counted with a grep on 2026-12-08; the bare runtime's ≈ 55 loops are out of
 scope.)
 
+Also in 2.3 (added 2026-12-13, found while reviewing 1b), as its own
+`refactor:` commit, separate from the loop changes:
+- One `declareRuntime(name, ret, params)` helper for the runtime functions
+  declared in `CodeGen::genImports`. Today `Oberon_NEW` and `Oberon_Trap`
+  each repeat the `Function::Create` + `extFuncs_` code, `Out` and `In` each
+  define their own `decl` lambda, and the `HAL` table has a fourth copy. This
+  makes `Oberon_NEW` look as if it had special linkage; it does not (all are
+  `ExternalLinkage`).
+- Keep the one real difference, with a comment: `Oberon_NEW` and
+  `Oberon_Trap` are always declared, because `NEW` and `ASSERT` are built-ins
+  that need no `IMPORT`; `Out_*`, `In_*` and `HAL_*` are declared only when
+  their module is imported.
+- No behaviour change: verify with the byte-for-byte IR comparison used for
+  1b, plus full ctest in both trees.
+
 ---
 
 ## Phase 3: C++23 modernization
@@ -202,6 +217,17 @@ gets automated CTests; all phases finish before kernel work.)
   configure time (see 1a tests); `host_cxx23_floor` and the reworded
   `bare_cxx23_floor` failed first, then passed. Full ctest 146/146 in both
   trees.
-- [ ] 1b drop LLVM 14
+- [x] 1b drop LLVM 14: implemented 2026-12-10. Removed the three
+  `__has_include` LLVM 14 branches, `castAddrTo`, 13 pointer-to-pointer
+  `CreateBitCast` calls (the 4 REAL↔INTEGER bit casts stay), the
+  pointer-to-pointer branch of `coerce`, and every typed
+  `PointerType::get(T, 0)` (deprecated in newer LLVM). Unlike the plan,
+  `ptrTy()` stays as the one helper (now `PointerType::get(ctx_, 0)`)
+  rather than becoming `b_->getPtrTy()` at 20 call sites. Test comments
+  rewritten. Verified: the IR of the 6 test modules (64-bit and `--int32`)
+  and the 14 Project Oberon modules is byte-for-byte identical before and
+  after (26 files); full ctest 159/159 in both trees, smoke tests included;
+  `-Werror` clean. Rebuilt from scratch and reviewed 2026-12-13, 159/159 in
+  both trees again.
 - [ ] 2.1 - [ ] 2.2 - [ ] 2.3 - [ ] 2.4 - [ ] 2.5 - [ ] 2.6
 - [ ] phase 3 (feature list fixed after Q1)

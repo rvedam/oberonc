@@ -127,7 +127,7 @@ class CodeGen {
     llvm::IntegerType* intTy();             // LLVM type of INTEGER/SET values (i32 or i64)
     llvm::ConstantInt* intConst(int64_t v); // INTEGER constant, wrapped to intTy()
     llvm::Type* realTy();                   // LLVM type of REAL (double, or float with --int32)
-    llvm::PointerType* ptrTy();             // generic data pointer (i8*)
+    llvm::PointerType* ptrTy();             // the (opaque) pointer type, ptr
     std::vector<Formal> makeFormals(const std::vector<ProcParam>& params);
     // Appends LLVM parameter types (including hidden ones) for the formals.
     void formalLLVMTypes(const std::vector<Formal>& fs, std::vector<llvm::Type*>& out);
@@ -173,7 +173,6 @@ class CodeGen {
 
     llvm::Value* genExpr(const Expr& e);
     AddrResult genAddr(const Designator& d, size_t maxSelectors = SIZE_MAX);
-    llvm::Value* castAddrTo(llvm::Value* addr, const OberonTypePtr& ty, const char* name);
     std::vector<llvm::Value*> genArgs(const std::vector<ExprPtr>* actuals, llvm::FunctionType* fty,
                                       const std::vector<Formal>* formals);
     void genArrayOrRecordCopy(llvm::Value* dst, OberonTypePtr dstTy, const Expr& src,
@@ -194,7 +193,7 @@ class CodeGen {
     // Helpers
     // ----------------------------------------------------------------
     llvm::GlobalVariable* getOrCreateStrLit(const std::string& content);
-    llvm::Value* strLitPtr(llvm::GlobalVariable* gv); // [N x i8]* → i8*
+    llvm::Value* strLitPtr(llvm::GlobalVariable* gv); // address of the string's first byte
     int64_t parseIntLit(const std::string& raw);
     double parseRealLit(const std::string& raw);
     std::string parseStrContent(const std::string& raw); // strip delimiters
@@ -206,11 +205,11 @@ class CodeGen {
     static bool isCharArray(const OberonTypePtr& t);
 
     // ---- Run-time type information (record type descriptors) ----
-    // A descriptor is a global { i8* base } named "<Module>_<Type>__td".
+    // A descriptor is a global { ptr base } named "<Module>_<Type>__td".
     // Heap records carry their descriptor in an 8-byte header before the
     // object; VAR record parameters receive it as a hidden argument.
     llvm::StructType* tdStructTy();
-    llvm::Value* tdRef(const OberonTypePtr& recTy); // i8*, null if no descriptor
+    llvm::Value* tdRef(const OberonTypePtr& recTy); // ptr, null if no descriptor
     void emitTypeDescriptor(const OberonTypePtr& recTy);
     llvm::Value* genRecordTag(const Designator& d, const OberonTypePtr& staticTy);
     llvm::Value* genIsTest(const Designator& d, const OberonTypePtr& target);
