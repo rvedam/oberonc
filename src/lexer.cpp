@@ -1,5 +1,7 @@
 #include "lexer.hpp"
+#include <algorithm>
 #include <cctype>
+#include <iterator>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -182,6 +184,21 @@ const char* tokenKindName(TokenKind k) {
 }
 
 // -----------------------------------------------------------------------
+// Character classes
+// -----------------------------------------------------------------------
+static constexpr auto isDigit = [](char c) {
+    return std::isdigit(static_cast<unsigned char>(c)) != 0;
+};
+
+static constexpr auto isHexDigit = [](char c) {
+    return std::isxdigit(static_cast<unsigned char>(c)) != 0;
+};
+
+static constexpr auto isIdentChar = [](char c) {
+    return std::isalnum(static_cast<unsigned char>(c)) || c == '_';
+};
+
+// -----------------------------------------------------------------------
 // Lexer implementation
 // -----------------------------------------------------------------------
 Lexer::Lexer(std::string_view source, std::string filename)
@@ -202,6 +219,14 @@ char Lexer::advance() noexcept {
         ++col_;
     }
     return c;
+}
+
+std::string_view Lexer::takeWhile(std::predicate<char> auto pred) {
+    auto rest = src_.substr(pos_);
+    auto end = std::ranges::find_if_not(rest, pred);
+    auto taken = rest.substr(0, static_cast<std::size_t>(std::distance(rest.begin(), end)));
+    std::ranges::for_each(taken, [this](char) { advance(); });
+    return taken;
 }
 
 bool Lexer::atEnd() const noexcept {
@@ -250,72 +275,20 @@ Token Lexer::makeToken(TokenKind k, std::string text, SourceLoc l) {
 // After scanning, check keyword table.
 Token Lexer::scanIdent() {
     SourceLoc l = loc();
-    std::string text;
-    while (!atEnd() && (std::isalnum(static_cast<unsigned char>(peek())) || peek() == '_')) {
-        text += advance();
-    }
+    std::string text(takeWhile(isIdentChar));
     // Check keyword table
     if (auto it = kKeywords.find(text); it != kKeywords.end())
         return makeToken(it->second, text, l);
     return makeToken(TokenKind::Ident, text, l);
 }
 
-// Scans integer or real literals.
-//   integer = digit {digit}
-//           | digit {hexDigit} "H"
-//   real    = digit {digit} "." {digit} [ScaleFactor]
-//   ScaleFactor = "E" ["+" | "-"] digit {digit}
-Token Lexer::scanNumber() {
-    SourceLoc l = loc();
-    std::string text;
-
-    // Collect all hex-compatible digits
-    while (!atEnd() && std::isxdigit(static_cast<unsigned char>(peek())))
-        text += advance();
-
-    // Hex integer: ends with 'H'
-    if (!atEnd() && peek() == 'H') {
-        text += advance();
-        return makeToken(TokenKind::Integer, text, l);
-    }
-
-    // Real number: contains '.'
-    if (!atEnd() && peek() == '.' && peek(1) != '.') {
-        text += advance(); // consume '.'
-        while (!atEnd() && std::isdigit(static_cast<unsigned char>(peek())))
-            text += advance();
-        // Optional ScaleFactor: E[+-]digit{digit}
-        if (!atEnd() && peek() == 'E') {
-            text += advance();
-            if (!atEnd() && (peek() == '+' || peek() == '-'))
-                text += advance();
-            if (atEnd() || !std::isdigit(static_cast<unsigned char>(peek()))) {
-                throw std::runtime_error(filename_ + ":" + std::to_string(line_) +
-                                         ": expected digit after scale factor exponent");
-            }
-            while (!atEnd() && std::isdigit(static_cast<unsigned char>(peek())))
-                text += advance();
-        }
-        return makeToken(TokenKind::Real, text, l);
-    }
-
-    return makeToken(TokenKind::Integer, text, l);
-}
-
 // string = '"' {character} '"'
-//        | digit {hexDigit} "X"   (character code)
 Token Lexer::scanString() {
     SourceLoc l = loc();
     std::string text;
     text += advance(); // consume opening '"'
-    while (!atEnd() && peek() != '"') {
-        if (peek() == '\n') {
-            throw std::runtime_error(filename_ + ":" + std::to_string(line_) +
-                                     ": unterminated string literal");
-        }
-        text += advance();
-    }
-    if (atEnd()) {
+    text += takeWhile([](char c) { return c != '"' && c != '\n'; });
+    if (atEnd() || peek() == '\n') {
         throw std::runtime_error(filename_ + ":" + std::to_string(line_) +
                                  ": unterminated string literal");
     }
@@ -338,22 +311,18 @@ Token Lexer::next() {
         return scanIdent();
 
     // Number literal (decimal or hex integer, real, or hex char constant)
-    if (std::isdigit(static_cast<unsigned char>(c))) {
-        // Peek ahead: if it's a hex-digit sequence followed by 'X' it's a char string.
-        // We scan the number and let scanNumber differentiate.
-        // But first handle the 'X' suffix (char constant) specially.
-        // We collect digits/hexdigits then check the suffix.
+    if (isDigit(c)) {
+        //   integer = digit {digit} | digit {hexDigit} "H"
+        //   real    = digit {digit} "." {digit} [ScaleFactor]
+        //   ScaleFactor = "E" ["+" | "-"] digit {digit}
+        // The suffix after the (hex) digits decides which literal it is.
         SourceLoc nl = loc();
-        std::string text;
-        while (!atEnd() && std::isxdigit(static_cast<unsigned char>(peek())))
-            text += advance();
+        std::string text(takeWhile(isHexDigit));
         // Character constant: digit{hexDigit}X
         if (!atEnd() && peek() == 'X') {
             text += advance();
             return makeToken(TokenKind::String, text, nl);
         }
-        // Put the text back via a local re-scan is not possible; instead,
-        // we handle the rest of number scanning inline here.
         // Hex integer
         if (!atEnd() && peek() == 'H') {
             text += advance();
@@ -362,14 +331,12 @@ Token Lexer::next() {
         // Real
         if (!atEnd() && peek() == '.' && peek(1) != '.') {
             text += advance();
-            while (!atEnd() && std::isdigit(static_cast<unsigned char>(peek())))
-                text += advance();
+            text += takeWhile(isDigit);
             if (!atEnd() && peek() == 'E') {
                 text += advance();
                 if (!atEnd() && (peek() == '+' || peek() == '-'))
                     text += advance();
-                while (!atEnd() && std::isdigit(static_cast<unsigned char>(peek())))
-                    text += advance();
+                text += takeWhile(isDigit);
             }
             return makeToken(TokenKind::Real, text, nl);
         }
@@ -383,12 +350,9 @@ Token Lexer::next() {
     // Hex byte array literal: $hh hh ...$ (Project Oberon extension)
     if (c == '$') {
         advance(); // consume opening '$'
-        std::string text;
-        while (!atEnd() && peek() != '$') {
-            char ch = advance();
-            if (ch != ' ' && ch != '\t' && ch != '\n' && ch != '\r')
-                text += ch;
-        }
+        std::string text(takeWhile([](char ch) { return ch != '$'; }));
+        std::erase_if(text,
+                      [](char ch) { return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r'; });
         if (atEnd())
             throw std::runtime_error(filename_ + ":" + std::to_string(l.line) + ":" +
                                      std::to_string(l.column) + ": unterminated hex byte literal");

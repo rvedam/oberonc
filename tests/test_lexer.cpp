@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
 #include "lexer.hpp"
 #include <vector>
 
@@ -223,6 +224,52 @@ TEST_CASE("Lexer: source locations are tracked", "[lexer]") {
     CHECK(toks[1].loc.line == 2);
     CHECK(toks[2].loc.line == 3);
     CHECK(toks[2].loc.column == 3);
+}
+
+// -----------------------------------------------------------------------
+// Scanning runs of characters: where each run stops, and the position after it
+// -----------------------------------------------------------------------
+TEST_CASE("Lexer: each literal stops at the first character outside it", "[lexer]") {
+    auto toks = tokenize("a_1+12..0FFH 1.25E-3)\"x y\"z");
+    REQUIRE(toks.size() == 9);
+    CHECK(toks[0].text == "a_1");
+    CHECK(toks[1].kind == TokenKind::Plus);
+    CHECK(toks[2].text == "12");
+    CHECK(toks[3].kind == TokenKind::DotDot);
+    CHECK(toks[4].text == "0FFH");
+    CHECK(toks[5].text == "1.25E-3");
+    CHECK(toks[5].loc.column == 14);
+    CHECK(toks[6].kind == TokenKind::RParen);
+    CHECK(toks[6].loc.column == 21);
+    CHECK(toks[7].text == "\"x y\"");
+    CHECK(toks[8].text == "z");
+    CHECK(toks[8].loc.column == 27);
+}
+
+TEST_CASE("Lexer: string literal may not span lines", "[lexer]") {
+    Lexer lex("\n\"oops\n\"", "<test>");
+    CHECK_THROWS_WITH(lex.next(), "<test>:2: unterminated string literal");
+}
+
+TEST_CASE("Lexer: hex byte literal drops whitespace", "[lexer]") {
+    auto t = single("$0F 1a\t2B\r\n3C$");
+    CHECK(t.kind == TokenKind::HexStr);
+    CHECK(t.text == "0F1a2B3C");
+}
+
+TEST_CASE("Lexer: locations are right after a multi-line hex byte literal", "[lexer]") {
+    auto toks = tokenize("$01\n02\n 03$ x\ny");
+    REQUIRE(toks.size() == 3);
+    CHECK(toks[0].loc.line == 1);
+    CHECK(toks[1].loc.line == 3);
+    CHECK(toks[1].loc.column == 6);
+    CHECK(toks[2].loc.line == 4);
+    CHECK(toks[2].loc.column == 1);
+}
+
+TEST_CASE("Lexer: unterminated hex byte literal reports where it starts", "[lexer]") {
+    Lexer lex("  $01\n02", "<test>");
+    CHECK_THROWS_WITH(lex.next(), "<test>:1:3: unterminated hex byte literal");
 }
 
 // -----------------------------------------------------------------------

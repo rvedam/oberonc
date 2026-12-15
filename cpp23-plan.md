@@ -138,10 +138,12 @@ Rules:
   `views::reverse`, `views::split`, `std::erase_if`.
 - **Keep** a loop when the algorithm version is harder to read: loops with
   several exits, loops that emit LLVM IR in a fixed order with side effects
-  per step, lexer scanning loops that advance a cursor (`while (isDigit(c))`),
+  per step, lexer loops that track state (nested comments, whitespace),
   and parser `while (cur_ == …)` loops, which *are* the grammar's
   `{ … }` repetitions. Each kept loop is a judgement call that is visible in
   review.
+- Lexer loops that only consume characters while a condition holds go through
+  `Lexer::takeWhile` (changed in 2.1; this rule first said to keep them).
 - Existing range-`for` loops (≈ 75) are fine as they are unless an algorithm
   is clearly better (for example a range-`for` that only searches).
 - No behaviour changes. Tests come first only where a loop has no coverage
@@ -250,7 +252,15 @@ gets automated CTests; all phases finish before kernel work.)
   after (26 files); full ctest 159/159 in both trees, smoke tests included;
   `-Werror` clean. Rebuilt from scratch and reviewed 2026-12-13, 159/159 in
   both trees again.
-- [ ] 2.1 - [ ] 2.2 - [ ] 2.3 - [ ] 2.4 - [ ] 2.5 - [ ] 2.6
+- [x] 2.1 `lexer.cpp`: implemented 2026-12-13, reviewed 2026-12-15. Of the
+  11 loops, 6 became `takeWhile(std::predicate<char> auto)`, 3 went with the
+  unused `scanNumber()`, and 2 stay (whitespace, nested comments). 5 new
+  tests, passing before and after. Old and new lexer give identical tokens,
+  locations and errors on every `.Mod` file and 300,000 random inputs; full
+  ctest 164/164 in both trees.
+- [ ] `fix:` a REAL with no digit after `E` (`1.0E`) is accepted; it must be
+  an error (found in 2.1; own commit, failing test first)
+- [ ] 2.2 - [ ] 2.3 - [ ] 2.4 - [ ] 2.5 - [ ] 2.6
 - [ ] `declareRuntime` helper (with 2.3)
 - [ ] intrinsic dispatch tables (with 2.4)
 - [ ] phase 3 (feature list fixed after Q1)

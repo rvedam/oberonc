@@ -1,5 +1,6 @@
 #pragma once
 #include "token.hpp"
+#include <concepts>
 #include <string>
 #include <string_view>
 
@@ -33,14 +34,16 @@ class Lexer {
     [[nodiscard]] char peek(int offset = 0) const noexcept;
     char advance() noexcept;
     [[nodiscard]] bool atEnd() const noexcept;
+    // Consume characters as long as pred holds; returns the text consumed.
+    // Defined in lexer.cpp, its only user.
+    std::string_view takeWhile(std::predicate<char> auto pred);
 
     // Skip whitespace and nested comments
     void skipWhitespaceAndComments();
 
     // Scan individual token categories
     Token scanIdent();  // letter {letter | digit}  → may be keyword
-    Token scanNumber(); // integer or real
-    Token scanString(); // "..." or digit{hexDigit}X
+    Token scanString(); // "..."
     Token makeToken(TokenKind k, std::string text, SourceLoc loc);
 
     // Current source location
