@@ -64,7 +64,7 @@ The project implements a **recursive-descent LL(1) parser** for the **Oberon-07*
 
 **qualident vs field selector ambiguity**: Per the Oberon-07 grammar, `r.x` is parsed as `qualident(module="r", ident="x")` — a two-part qualified name with no selectors. Whether `r` refers to an imported module or a record variable is resolved in semantic analysis, not during parsing. Only `p^.x` (pointer deref then field access) produces an unambiguous `FieldSelector`.
 
-**Type guard selector `(T)`**: The grammar allows `selector = "(" qualident ")"` inside a designator. To keep LL(1) without extra lookahead, `(` is *not* consumed inside `parseDesignator`. The caller (`parseFactor` / `parseStatement`) handles `(` as `ActualParameters`. The semantic phase distinguishes type guards from procedure calls.
+**Type guard selector `(T)`**: The grammar allows `selector = "(" qualident ")"` inside a designator, which conflicts with `ActualParameters`. `parseDesignator` stops at `(` without consuming it. The caller (`parseFactor` / `parseStatement`) parses `( ... )` as `ActualParameters`, then decides with the one lookahead token: if the only argument is a plain qualident and the next token is `.`, `[`, `^` or `(` (in `parseStatement` also `:=`), it becomes a `TypeGuardSelector`. Otherwise it stays as arguments, so a trailing guard such as `a := v(T)` looks like a call in the AST; codegen recognises it with `typeGuardOf()`.
 
 **Linux host compiler**: GCC 14.2 (Debian 13) with libstdc++ 14, built as C++23 (`__cplusplus == 202302L`). It has `<expected>`, `<print>`, `std::views::enumerate`/`zip`, `std::ranges::to`/`fold_left`/`contains` and deducing `this`, but **not `<mdspan>`** (GCC 15). It links LLVM 19 (`/usr/lib/llvm-19`).
 
