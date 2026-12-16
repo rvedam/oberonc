@@ -501,7 +501,7 @@ DesignPtr Parser::parseDesignator() {
     // a field selector?  In Oberon, a module prefix ident must be a known
     // import, but at parse time we cannot distinguish – so we treat
     // ident "." ident as a qualified name and later selectors handle further "."
-    if (kind() == TokenKind::Dot && cur_.loc.line == l.line) {
+    if (kind() == TokenKind::Dot) {
         // peek one more: if what follows '.' is an ident, treat as qualident
         // We have only 1-token lookahead, so we tentatively consume '.' here
         // and check that the next token is an ident.

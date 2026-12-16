@@ -481,6 +481,41 @@ TEST_CASE("Parser: qualified ident r.x parsed as qualident (module=r, ident=x)",
     CHECK(a->target->selectors.empty());
 }
 
+TEST_CASE("Parser: a line break before '.' does not change a qualified call", "[parser]") {
+    auto m = parseModule("MODULE M; IMPORT Out; BEGIN Out\n.Int(1, 0) END M.");
+    auto* c = dynamic_cast<ProcCallStmt*>(m.body[0].get());
+    REQUIRE(c != nullptr);
+    CHECK(c->desig->module == "Out");
+    CHECK(c->desig->ident == "Int");
+    CHECK(c->desig->selectors.empty());
+}
+
+TEST_CASE("Parser: a line break before '.' does not change r.x", "[parser]") {
+    auto m = parseModule("MODULE M; BEGIN r\n.x := s\n.y END M.");
+    auto* a = dynamic_cast<AssignStmt*>(m.body[0].get());
+    REQUIRE(a != nullptr);
+    CHECK(a->target->module == "r");
+    CHECK(a->target->ident == "x");
+    CHECK(a->target->selectors.empty());
+    auto* v = dynamic_cast<DesignatorExpr*>(a->value.get());
+    REQUIRE(v != nullptr);
+    CHECK(v->desig->module == "s");
+    CHECK(v->desig->ident == "y");
+    CHECK(v->desig->selectors.empty());
+}
+
+TEST_CASE("Parser: a line break inside a qualified type guard is allowed", "[parser]") {
+    auto m = parseModule("MODULE M; IMPORT N; BEGIN v(N\n.T).x := 1 END M.");
+    auto* a = dynamic_cast<AssignStmt*>(m.body[0].get());
+    REQUIRE(a != nullptr);
+    REQUIRE(a->target->selectors.size() == 2);
+    auto* guard = std::get_if<TypeGuardSelector>(&a->target->selectors[0]);
+    REQUIRE(guard != nullptr);
+    CHECK(guard->module == "N");
+    CHECK(guard->qualident == "T");
+    CHECK(std::holds_alternative<FieldSelector>(a->target->selectors[1]));
+}
+
 TEST_CASE("Parser: field selector via pointer dereference p^.x", "[parser]") {
     // p^.x is unambiguous: qualident=p, DerefSelector, FieldSelector(x)
     auto m = parseModule("MODULE M; "
