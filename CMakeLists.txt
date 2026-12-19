@@ -29,6 +29,21 @@ if(NOT OBERONC_HOST_CXX23)
         "${CMAKE_BINARY_DIR}/host_cxx23.log")
 endif()
 
+# std::views::enumerate (C++23) is in GCC 14's libstdc++ but not in libc++ 19
+# or AppleClang 21's, so the code does not use it. Report it on every
+# configure, so a new compiler shows when it can be adopted (cpp23-plan.md).
+try_compile(OBERONC_HOST_ENUMERATE ${CMAKE_BINARY_DIR}/cxx23_enumerate
+    ${CMAKE_SOURCE_DIR}/tests/cxx23_enumerate.cpp
+    CXX_STANDARD ${CMAKE_CXX_STANDARD}
+    CXX_STANDARD_REQUIRED ON
+    CXX_EXTENSIONS ${CMAKE_CXX_EXTENSIONS})
+if(OBERONC_HOST_ENUMERATE)
+    message(STATUS "std::views::enumerate: available in this standard library "
+                   "(not used until every host compiler has it; see cpp23-plan.md)")
+else()
+    message(STATUS "std::views::enumerate: not available in this standard library")
+endif()
+
 # Warnings for our own targets only (linked PRIVATE into each), not for
 # third-party code such as Catch2.
 add_library(oberonc_warnings INTERFACE)
@@ -331,6 +346,19 @@ if(_old_llvm_dir AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)
 else()
     message(STATUS "No LLVM older than 18 (or CMake older than 3.24): tests "
                    "llvm_version_floor, host_cxx23_floor and bare_cxx23_floor are skipped")
+endif()
+
+# Configure must say whether the host's standard library has
+# std::views::enumerate, so a new compiler shows when it can be used.
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)
+    add_test(NAME host_enumerate_report
+        COMMAND ${CMAKE_COMMAND} --fresh -S ${CMAKE_SOURCE_DIR}
+                -B ${CMAKE_BINARY_DIR}/build_tests/host_enumerate_report
+                -DLLVM_DIR=${LLVM_DIR}
+                -DFETCHCONTENT_SOURCE_DIR_CATCH2=${catch2_SOURCE_DIR})
+    set_tests_properties(host_enumerate_report PROPERTIES
+        LABELS build
+        PASS_REGULAR_EXPRESSION "std::views::enumerate: (available|not available)")
 endif()
 
 # ---- Generate Hello.ll from Hello.Mod (needed by all kernel targets) --------

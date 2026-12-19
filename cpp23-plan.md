@@ -134,7 +134,8 @@ Rules:
 - Replace a loop when an algorithm or view says the intent directly: `find`,
   `any_of`/`all_of`/`none_of`, `ranges::contains` (C++23), `count_if`,
   `transform`, `copy`, `fill`, `accumulate`/`ranges::fold_left` (C++23),
-  `views::enumerate` / `views::zip` (C++23) instead of index loops,
+  `views::zip(views::iota(0uz), r)` (C++23) instead of index loops (not
+  `views::enumerate`: the Mac's libc++ lacks it; see below),
   `views::reverse`, `views::split`, `std::erase_if`.
 - **Keep** a loop when the algorithm version is harder to read: loops with
   several exits, loops that emit LLVM IR in a fixed order with side effects
@@ -266,8 +267,12 @@ gets automated CTests; all phases finish before kernel work.)
   lacks `views::enumerate`, `views::chunk` and `<generator>`; it has
   `<expected>`, `<print>`, `views::zip`, `ranges::to`, `fold_left`,
   `contains`, `to_underlying`, `unreachable` and `<mdspan>`.
-- [ ] `views::enumerate` in `tests/host_cxx23.cpp` (missing on the Mac), or
-  drop it from phase 2
+- [x] `views::enumerate` (2026-12-19): dropped from phase 2, because neither
+  AppleClang 21 nor libc++ 19 has it (GCC 14 and 16 do). Configure reports
+  `std::views::enumerate: available` or `not available`
+  (`tests/cxx23_enumerate.cpp`, CTest `host_enumerate_report`). **With each
+  new clang or Xcode, check that line**; adopt `enumerate` once every host
+  compiler has it, and then add it to `tests/host_cxx23.cpp`.
 - [ ] `fix:` a REAL with no digit after `E` (`1.0E`) is accepted; it must be
   an error (found in 2.1; own commit, failing test first)
 - [ ] 2.2 - [ ] 2.3 - [ ] 2.4 - [ ] 2.5 - [ ] 2.6

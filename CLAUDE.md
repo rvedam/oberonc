@@ -39,7 +39,7 @@ cmake -B build -DENABLE_COVERAGE=ON && cmake --build build -j$(nproc)
 (cd build && ctest -L hooks --output-on-failure)
 
 # Build-configuration tests: configure refuses an LLVM < 18 and compilers without C++23,
-# and checks that the kernel tools are oberonc's LLVM version
+# checks that the kernel tools are oberonc's LLVM version, and reports std::views::enumerate
 (cd build && ctest -L build --output-on-failure)
 ```
 
@@ -67,7 +67,7 @@ The project implements a **recursive-descent LL(1) parser** for the **Oberon-07*
 
 **Type guard selector `(T)`**: The grammar allows `selector = "(" qualident ")"` inside a designator, which conflicts with `ActualParameters`. `parseDesignator` stops at `(` without consuming it. The caller (`parseFactor` / `parseStatement`) parses `( ... )` as `ActualParameters`, then decides with the one lookahead token: if the only argument is a plain qualident and the next token is `.`, `[`, `^` or `(` (in `parseStatement` also `:=`), it becomes a `TypeGuardSelector`. Otherwise it stays as arguments, so a trailing guard such as `a := v(T)` looks like a call in the AST; codegen recognises it with `typeGuardOf()`.
 
-**Linux host compiler**: GCC 14.2 (Debian 13) with libstdc++ 14, built as C++23 (`__cplusplus == 202302L`). It has `<expected>`, `<print>`, `std::views::enumerate`/`zip`, `std::ranges::to`/`fold_left`/`contains` and deducing `this`, but **not `<mdspan>`** (GCC 15). It links LLVM 19 (`/usr/lib/llvm-19`).
+**Linux host compiler**: GCC 14.2 (Debian 13) with libstdc++ 14, built as C++23 (`__cplusplus == 202302L`). It has `<expected>`, `<print>`, `std::views::enumerate`/`zip`, `std::ranges::to`/`fold_left`/`contains` and deducing `this`, but **not `<mdspan>`** (GCC 15). The Mac's libc++ (AppleClang 21, LLVM 19) lacks `std::views::enumerate`, so the code does not use it: index loops use `std::views::zip(std::views::iota(0uz), r)`. Configure reports whether the host's library has it (`std::views::enumerate: available` / `not available`); check that line with each new compiler. It links LLVM 19 (`/usr/lib/llvm-19`).
 
 ### Grammar reference
 
