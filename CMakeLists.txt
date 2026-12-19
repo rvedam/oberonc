@@ -446,10 +446,15 @@ if(EXISTS "${BARE_LLC}")
     endif()
 endif()
 
-# clang, clang++, ld.lld and llvm-ar may come from any LLVM. Search, best
-# first: LLVM18_BIN if set (deprecated), oberonc's LLVM, then the Homebrew
-# and Debian/Ubuntu installs (newest first), then -N suffixed names on PATH.
+# clang, clang++, ld.lld and llvm-ar should come from the LLVM version oberonc
+# links against; a tool from another version is warned about below. Search,
+# best first: LLVM18_BIN if set (deprecated), oberonc's LLVM, then the Homebrew
+# and Debian/Ubuntu installs (oberonc's version, then the others newest first),
+# then -N suffixed names on PATH. Homebrew ships ld.lld in a separate lld@N keg
+# (LLVM 19 and newer), so those are searched next to each llvm@N.
 set(_bare_llvm_versions ${OBERONC_LLVM_VERSIONS})
+list(REMOVE_ITEM _bare_llvm_versions ${LLVM_VERSION_MAJOR})
+list(PREPEND _bare_llvm_versions ${LLVM_VERSION_MAJOR})
 set(_bare_dirs "")
 # Build trees configured for apple-* before 2026-11 have LLVM18_BIN cached at
 # its old default, which the list below searches anyway: only a value the user
@@ -462,10 +467,13 @@ endif()
 list(APPEND _bare_dirs "${LLVM_TOOLS_BINARY_DIR}")
 foreach(v IN LISTS _bare_llvm_versions)
     list(APPEND _bare_dirs
-        "/opt/homebrew/opt/llvm@${v}/bin" "/usr/local/opt/llvm@${v}/bin"
+        "/opt/homebrew/opt/llvm@${v}/bin" "/opt/homebrew/opt/lld@${v}/bin"
+        "/usr/local/opt/llvm@${v}/bin" "/usr/local/opt/lld@${v}/bin"
         "/usr/lib/llvm-${v}/bin")
 endforeach()
-list(APPEND _bare_dirs "/opt/homebrew/opt/llvm/bin" "/usr/local/opt/llvm/bin")
+list(APPEND _bare_dirs
+    "/opt/homebrew/opt/llvm/bin" "/opt/homebrew/opt/lld/bin"
+    "/usr/local/opt/llvm/bin" "/usr/local/opt/lld/bin")
 
 foreach(spec
         "BARE_CC:clang:Bare-metal C compiler / assembler"
@@ -543,8 +551,79 @@ if(EXISTS "${BARE_CXX}")
         list(APPEND _bare_missing "${_bare_old_cxx}")
     endif()
 endif()
+# Every kernel tool should be the LLVM version oberonc links against. Tools
+# from another version usually work together, but only by chance, so each one
+# is named in a warning; the kernel targets stay. BARE_LLC is warned about
+# above, with its own reason, and here only counts towards the summary.
+set(_bare_tools_match TRUE)
+foreach(var BARE_CC BARE_CXX BARE_LD BARE_AR BARE_LLC)
+    if(NOT EXISTS "${${var}}")
+        set(_bare_tools_match FALSE) # reported as missing above
+        continue()
+    endif()
+    execute_process(COMMAND "${${var}}" --version
+        OUTPUT_VARIABLE _bare_tool_version ERROR_QUIET)
+    # clang: "clang version 19.1.7"; ld.lld: "LLD 19.1.7"; llvm-ar and llc:
+    # "LLVM version 19.1.7" (each may have a vendor prefix, such as Homebrew).
+    if(_bare_tool_version MATCHES "(clang version|LLD|LLVM version) ([0-9]+)\\.")
+        set(_bare_tool_major "${CMAKE_MATCH_2}")
+    else()
+        set(_bare_tool_major "")
+    endif()
+    if(NOT _bare_tool_major STREQUAL LLVM_VERSION_MAJOR)
+        set(_bare_tools_match FALSE)
+        if(NOT var STREQUAL "BARE_LLC")
+            if(_bare_tool_major STREQUAL "")
+                set(_bare_tool_major "an unknown version")
+            endif()
+            message(WARNING
+                "${var} (${${var}}) is LLVM ${_bare_tool_major}, but oberonc uses "
+                "LLVM ${LLVM_VERSION_MAJOR}. Install LLVM ${LLVM_VERSION_MAJOR}'s tool "
+                "(Homebrew: llvm@${LLVM_VERSION_MAJOR} and lld@${LLVM_VERSION_MAJOR}; "
+                "Debian/Ubuntu: clang-${LLVM_VERSION_MAJOR}, lld-${LLVM_VERSION_MAJOR} "
+                "and llvm-${LLVM_VERSION_MAJOR}) and reconfigure with -U${var}, or set "
+                "-D${var}=<path>.")
+        endif()
+    endif()
+endforeach()
+if(_bare_tools_match)
+    message(STATUS "Bare-metal kernel tools: LLVM ${LLVM_VERSION_MAJOR}, the same as oberonc")
+endif()
+
 if(NOT Python3_Interpreter_FOUND)
     list(APPEND _bare_missing "Python 3 (for tools/mkpodisk.py)")
+endif()
+
+# The kernel tools must be the LLVM version oberonc links against: a fresh
+# configure has to find all of them (on Homebrew, ld.lld is in the separate
+# lld@N keg) and say so. Registered only where that LLVM has a clang, so a
+# kernel toolchain of the same version can exist.
+if(EXISTS "${LLVM_TOOLS_BINARY_DIR}/clang" AND CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)
+    add_test(NAME bare_tools_match_llvm
+        COMMAND ${CMAKE_COMMAND} --fresh -S ${CMAKE_SOURCE_DIR}
+                -B ${CMAKE_BINARY_DIR}/build_tests/bare_tools_match_llvm
+                -DLLVM_DIR=${LLVM_DIR} -DKERNEL_ARCH=${KERNEL_ARCH}
+                -DFETCHCONTENT_SOURCE_DIR_CATCH2=${catch2_SOURCE_DIR})
+    set_tests_properties(bare_tools_match_llvm PROPERTIES
+        LABELS build
+        PASS_REGULAR_EXPRESSION
+            "Bare-metal kernel tools: LLVM ${LLVM_VERSION_MAJOR}, the same as oberonc")
+endif()
+# A kernel tool from another LLVM version must be named in a warning. The
+# stand-in ld.lld only reports version 17, so this runs on any host.
+if(CMAKE_VERSION VERSION_GREATER_EQUAL 3.24)
+    # CMake wraps warning text, at a place that depends on the path's length.
+    string(REPLACE " " "[ \n]+" _bare_mismatch_regex
+        "BARE_LD \\([^)]*ld.lld-17.sh\\) is LLVM 17, but oberonc uses LLVM ${LLVM_VERSION_MAJOR}")
+    add_test(NAME bare_tools_version_mismatch
+        COMMAND ${CMAKE_COMMAND} --fresh -S ${CMAKE_SOURCE_DIR}
+                -B ${CMAKE_BINARY_DIR}/build_tests/bare_tools_version_mismatch
+                -DLLVM_DIR=${LLVM_DIR} -DKERNEL_ARCH=${KERNEL_ARCH}
+                -DBARE_LD=${CMAKE_SOURCE_DIR}/tests/configure/ld.lld-17.sh
+                -DFETCHCONTENT_SOURCE_DIR_CATCH2=${catch2_SOURCE_DIR})
+    set_tests_properties(bare_tools_version_mismatch PROPERTIES
+        LABELS build
+        PASS_REGULAR_EXPRESSION "${_bare_mismatch_regex}")
 endif()
 
 # build_kernel.sh reads these to report why the kernel targets are missing.

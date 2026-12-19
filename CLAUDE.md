@@ -38,7 +38,8 @@ cmake -B build -DENABLE_COVERAGE=ON && cmake --build build -j$(nproc)
 # Tests for the clang-format pre-commit hook
 (cd build && ctest -L hooks --output-on-failure)
 
-# Build-configuration tests: configure refuses an LLVM < 18 and compilers without C++23
+# Build-configuration tests: configure refuses an LLVM < 18 and compilers without C++23,
+# and checks that the kernel tools are oberonc's LLVM version
 (cd build && ctest -L build --output-on-failure)
 ```
 
@@ -115,7 +116,7 @@ cmake --build build --target run_project_oberon      # add -DKERNEL_QEMU_DISPLAY
 
 **Toolchain.** All kernel code is cross-compiled with `clang --target=<arch>-none-elf`, Oberon IR goes through `llc -mtriple=<arch>-none-elf`, and the ELF is linked with `ld.lld`. CMake finds the tools and prints them at configure time:
 - `llc` comes from the LLVM oberonc links against (`LLVM_TOOLS_BINARY_DIR`, else `llc-<major>`), so it can always read oberonc's IR.
-- `clang`, `clang++`, `ld.lld` and `llvm-ar` come from the first LLVM found: oberonc's own, then Homebrew `llvm@N` and Debian/Ubuntu `/usr/lib/llvm-N` (newest first), then `-N`-suffixed names on `PATH`, all for LLVM 22 down to 18. `clang++` must be clang 18 or newer (the runtime is C++23); an older one, usually left in the cache of an old build tree, is reported at configure time like a missing tool.
+- `clang`, `clang++`, `ld.lld` and `llvm-ar` should be oberonc's LLVM version. They are searched in oberonc's own LLVM, then Homebrew `llvm@N` and `lld@N` (Homebrew ships `ld.lld` separately from LLVM 19 on: `brew install lld@19`) and Debian/Ubuntu `/usr/lib/llvm-N`, oberonc's version first and then the others newest first, then `-N`-suffixed names on `PATH`, all for LLVM 22 down to 18. Configure prints `Bare-metal kernel tools: LLVM N, the same as oberonc` when all five tools match, and a warning naming each tool from another LLVM version (the kernel targets stay). `clang++` must be clang 18 or newer (the runtime is C++23); an older one, usually left in the cache of an old build tree, is reported at configure time like a missing tool.
 - Override any of them with `-DBARE_CC=`, `-DBARE_CXX=`, `-DBARE_LD=`, `-DBARE_AR=` or `-DBARE_LLC=`, and QEMU with `-DQEMU_BIN_<arch>=`. The value can be a full path or a program name on `PATH` (`-DBARE_LD=ld.lld-19`).
 - An automatically found `llc` is looked up again on every configure, so it follows oberonc to a new LLVM. A `-DBARE_LLC=` override is kept, with a warning if its LLVM version differs from oberonc's; `-UBARE_LLC` goes back to automatic.
 

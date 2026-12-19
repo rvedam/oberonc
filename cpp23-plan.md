@@ -32,7 +32,7 @@ a one-line pointer here.
 | Host | oberonc / host runtime / tests | LLVM linked | bare-metal clang, llc, lld |
 |---|---|---|---|
 | Linux (Debian 13) | GCC 14.2, libstdc++ 14 | 19 (`/usr/lib/llvm-19`) | LLVM 19 |
-| macOS (Apple Silicon) | AppleClang (or Homebrew clang), libc++ | 19 or 18 (Homebrew) | LLVM 19 or 18 |
+| macOS (Apple Silicon) | AppleClang 21 (Xcode 26.5), libc++ | 19 (Homebrew `llvm@19`) | LLVM 19 (`llvm@19`, `lld@19`) |
 
 Checked on Linux (2026-12-08): GCC 14 `-std=c++23` gives
 `__cplusplus == 202302L`; `<expected>`, `<print>`, `views::enumerate` and
@@ -258,6 +258,16 @@ gets automated CTests; all phases finish before kernel work.)
   tests, passing before and after. Old and new lexer give identical tokens,
   locations and errors on every `.Mod` file and 300,000 random inputs; full
   ctest 164/164 in both trees.
+- [x] macOS check (2026-12-19): AppleClang 21 builds everything with LLVM 19
+  and LLVM 18, 164/164 in both trees. Homebrew ships `ld.lld` separately
+  (`lld@19`), so the kernel build took llvm@18's linker; the tool search now
+  looks in `lld@N` and warns about tools from another LLVM version (CTests
+  `bare_tools_match_llvm`, `bare_tools_version_mismatch`). The Mac's libc++
+  lacks `views::enumerate`, `views::chunk` and `<generator>`; it has
+  `<expected>`, `<print>`, `views::zip`, `ranges::to`, `fold_left`,
+  `contains`, `to_underlying`, `unreachable` and `<mdspan>`.
+- [ ] `views::enumerate` in `tests/host_cxx23.cpp` (missing on the Mac), or
+  drop it from phase 2
 - [ ] `fix:` a REAL with no digit after `E` (`1.0E`) is accepted; it must be
   an error (found in 2.1; own commit, failing test first)
 - [ ] 2.2 - [ ] 2.3 - [ ] 2.4 - [ ] 2.5 - [ ] 2.6
