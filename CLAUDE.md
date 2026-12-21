@@ -124,6 +124,8 @@ If a tool, Python 3 or QEMU is missing, configure prints a warning naming it. Th
 
 Boot smoke tests (`tests/smoke/boot_smoke.py`, CTest label `smoke`) boot each kernel headless under QEMU. The Hello kernel must print "Hello, World!" on serial, and the Project Oberon desktop must match `tests/smoke/po_desktop.png` pixel for pixel. Both architectures render the same image. A CPU exception report, or QEMU exiting (an x86 triple fault), fails the test; the serial log and last screen are saved to `<build>/smoke/`. After an intended change to the desktop, run `cmake --build build --target update_smoke_reference` and review the new PNG before committing it.
 
+**CI.** `.github/workflows/ci.yml` runs on every push to `master` and every pull request: configure, build and the full `ctest` (smoke tests included) on Debian 13 (a `debian:trixie` container: GCC 14, LLVM 19) and on macOS (`macos-26`: AppleClang, Homebrew `llvm@19`, `lld@19`, `qemu`), each for both kernel architectures, plus a clang-format 19 check of every C++ file. A failed run keeps `build/smoke/` as an artifact.
+
 `build_kernel.sh` compiles arbitrary `.Mod` files into a kernel with the same tools, which it reads from the build tree's `CMakeCache.txt`. It can also build a GRUB ISO for x86_64 on Linux: `./build_kernel.sh --help`.
 
 ### Running with QEMU

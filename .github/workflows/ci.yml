@@ -1,0 +1,118 @@
+# Build oberonc, the tests and both kernels, and run the full ctest (unit,
+# build-configuration, hook and boot smoke tests) on the two hosts the project
+# supports, for each kernel architecture:
+#   Linux: Debian 13 (GCC 14, LLVM 19), as in CLAUDE.md
+#   macOS: Apple Silicon, AppleClang with Homebrew llvm@19 and lld@19
+# The format job checks every C++ file with clang-format 19, as the pre-commit
+# hook does, in case a commit went past the hook.
+name: CI
+
+on:
+  push:
+    branches: [master]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+permissions:
+  contents: read
+
+env:
+  DEBIAN_FRONTEND: noninteractive
+
+jobs:
+  linux:
+    name: Linux (Debian 13) / ${{ matrix.arch }}
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [x86_64, aarch64]
+    steps:
+      - name: Install packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends \
+            ca-certificates git cmake make g++ python3 \
+            llvm-19-dev clang-19 lld-19 clang-format-19 \
+            libzstd-dev zlib1g-dev libedit-dev libxml2-dev libffi-dev \
+            qemu-system-x86 qemu-system-arm
+      - uses: actions/checkout@v4
+      - name: Tool versions
+        run: |
+          g++ --version | head -1
+          cmake --version | head -1
+          /usr/lib/llvm-19/bin/clang --version | head -1
+          clang-format-19 --version
+      - name: Configure
+        run: |
+          # The checkout belongs to the runner's user, not the container's root.
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git config core.hooksPath .githooks
+          cmake -B build -DCMAKE_BUILD_TYPE=Debug -DKERNEL_ARCH=${{ matrix.arch }}
+      - name: Build
+        run: cmake --build build -j"$(nproc)"
+      - name: Test
+        working-directory: build
+        run: ctest -j"$(nproc)" --output-on-failure
+      - name: Keep the smoke-test serial log and screen
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-linux-${{ matrix.arch }}
+          path: build/smoke/
+          if-no-files-found: ignore
+
+  macos:
+    name: macOS (Apple Silicon) / ${{ matrix.arch }}
+    runs-on: macos-26
+    strategy:
+      fail-fast: false
+      matrix:
+        arch: [aarch64, x86_64]
+    steps:
+      - uses: actions/checkout@v4
+      - name: Install packages
+        run: brew install llvm@19 lld@19 qemu
+      - name: Tool versions
+        run: |
+          xcodebuild -version
+          c++ --version | head -1
+          cmake --version | head -1
+          "$(brew --prefix llvm@19)/bin/clang" --version | head -1
+      - name: Configure
+        run: |
+          git config core.hooksPath .githooks
+          cmake -B build -DCMAKE_BUILD_TYPE=Debug -DKERNEL_ARCH=${{ matrix.arch }}
+      - name: Build
+        run: cmake --build build -j"$(sysctl -n hw.ncpu)"
+      - name: Test
+        working-directory: build
+        run: ctest -j"$(sysctl -n hw.ncpu)" --output-on-failure
+      - name: Keep the smoke-test serial log and screen
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: smoke-macos-${{ matrix.arch }}
+          path: build/smoke/
+          if-no-files-found: ignore
+
+  format:
+    name: clang-format 19
+    runs-on: ubuntu-24.04
+    container: debian:trixie
+    steps:
+      - name: Install packages
+        run: |
+          apt-get update
+          apt-get install -y --no-install-recommends ca-certificates git clang-format-19
+      - uses: actions/checkout@v4
+      - name: Check formatting
+        run: |
+          git config --global --add safe.directory "$GITHUB_WORKSPACE"
+          git ls-files -z '*.cpp' '*.hpp' '*.h' '*.cc' |
+            xargs -0 clang-format-19 --dry-run --Werror
