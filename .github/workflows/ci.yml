@@ -53,7 +53,8 @@ jobs:
           # The checkout belongs to the runner's user, not the container's root.
           git config --global --add safe.directory "$GITHUB_WORKSPACE"
           git config core.hooksPath .githooks
-          cmake -B build -DCMAKE_BUILD_TYPE=Debug -DKERNEL_ARCH=${{ matrix.arch }}
+          cmake -B build -DCMAKE_BUILD_TYPE=Debug -DKERNEL_ARCH=${{ matrix.arch }} \
+            -DLLVM_DIR=/usr/lib/llvm-19/lib/cmake/llvm
       - name: Build
         run: cmake --build build -j"$(nproc)"
       - name: Test
@@ -87,7 +88,10 @@ jobs:
       - name: Configure
         run: |
           git config core.hooksPath .githooks
-          cmake -B build -DCMAKE_BUILD_TYPE=Debug -DKERNEL_ARCH=${{ matrix.arch }}
+          # The image has Homebrew llvm@20 (without lld), which the LLVM probe,
+          # newest first, would take over llvm@19.
+          cmake -B build -DCMAKE_BUILD_TYPE=Debug -DKERNEL_ARCH=${{ matrix.arch }} \
+            -DLLVM_DIR="$(brew --prefix llvm@19)/lib/cmake/llvm"
       - name: Build
         run: cmake --build build -j"$(sysctl -n hw.ncpu)"
       - name: Test
