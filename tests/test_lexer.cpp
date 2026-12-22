@@ -120,6 +120,16 @@ TEST_CASE("Lexer: real literals", "[lexer]") {
     CHECK(single("1.5E2").text == "1.5E2");
 }
 
+TEST_CASE("Lexer: scale factor needs a digit after E", "[lexer]") {
+    // ScaleFactor = "E" ["+" | "-"] digit {digit}
+    for (std::string_view src : {"1.0E", "1.0E+", "1.0E-", " 2.5E;", "3.E x"}) {
+        INFO(src);
+        Lexer lex(src, "<test>");
+        CHECK_THROWS_WITH(lex.next(), src[0] == ' ' ? "<test>:1:2: missing digit in scale factor"
+                                                    : "<test>:1:1: missing digit in scale factor");
+    }
+}
+
 // -----------------------------------------------------------------------
 // String literals
 // -----------------------------------------------------------------------

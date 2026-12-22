@@ -336,7 +336,12 @@ Token Lexer::next() {
                 text += advance();
                 if (!atEnd() && (peek() == '+' || peek() == '-'))
                     text += advance();
-                text += takeWhile(isDigit);
+                std::string_view exponent = takeWhile(isDigit);
+                if (exponent.empty())
+                    throw std::runtime_error(filename_ + ":" + std::to_string(nl.line) + ":" +
+                                             std::to_string(nl.column) +
+                                             ": missing digit in scale factor");
+                text += exponent;
             }
             return makeToken(TokenKind::Real, text, nl);
         }

@@ -273,8 +273,11 @@ gets automated CTests; all phases finish before kernel work.)
   (`tests/cxx23_enumerate.cpp`, CTest `host_enumerate_report`). **With each
   new clang or Xcode, check that line**; adopt `enumerate` once every host
   compiler has it, and then add it to `tests/host_cxx23.cpp`.
-- [ ] `fix:` a REAL with no digit after `E` (`1.0E`) is accepted; it must be
-  an error (found in 2.1; own commit, failing test first)
+- [x] `fix:` a REAL with no digit after `E` (`1.0E`) is accepted; it must be
+  an error (found in 2.1; own commit, failing test first). Implemented
+  2026-12-21: the lexer throws `<file>:<line>:<col>: missing digit in scale
+  factor` at the literal's start. The new test (5 inputs, signs included)
+  failed before and passes after; full ctest 168/168 in both trees.
 - [ ] 2.2 - [ ] 2.3 - [ ] 2.4 - [ ] 2.5 - [ ] 2.6
 - [ ] `declareRuntime` helper (with 2.3)
 - [ ] intrinsic dispatch tables (with 2.4)
