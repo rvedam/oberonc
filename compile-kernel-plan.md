@@ -618,7 +618,7 @@ Planned work after the boot smoke tests (504191d), in the order we intend to do 
 | 8 | Build-system follow-ups: the 2026-11-18 code review of item 6 and the CMake best-practices audit | 📋 TODO |
 | 9 | Version the clang-format pre-commit hook so it works the same on Linux and macOS; format the whole repo once | ✅ DONE (2026-12-06) |
 | 10 | Raspberry Pi 1 Model B+ port (32-bit ARMv6): ARM32 backend, `rpi1` board, USB HID input — after a stable v1 | 📋 LONG TERM |
-| 11 | Follow-ups from the 2026-12-15 LL(1) review of the parser | 📋 TODO |
+| 11 | Follow-ups from the 2026-12-15 LL(1) review of the parser | ➡️ MOVED to `cpp23-plan.md` (2026-12-21) |
 
 ### 1. Coverage-gap tests — ✅ DONE (2026-12-06)
 
@@ -761,14 +761,6 @@ The first physical target, after a stable v1. The board is a BCM2835 with a 32-b
 - [ ] USB stack: DWC2 host controller, USB core, hub class (the B+'s LAN9514), HID boot protocol for mouse and keyboard
 - [ ] QEMU tests on `raspi0`/`raspi1ap` (BCM2835 with DWC2; no LAN9514 hub, so the hub path needs the real board)
 
-### 11. Follow-ups from the 2026-12-15 LL(1) review of the parser — 📋 TODO
+### 11. Follow-ups from the 2026-12-15 LL(1) review of the parser — ➡️ MOVED
 
-The review confirmed a recursive-descent parser with one token of lookahead and no backtracking. Its main finding, a line-number check in `parseDesignator`, was fixed in 116cc1d, and the type guard description in `CLAUDE.md` in abd2577. Each item below is a separate change.
-
-No change in behaviour:
-- [ ] **Stale parser code**: `parseSet()` is declared in `src/parser.hpp` but never defined or called (`parseFactor` parses sets inline). In `parseDesignator`, the "peek one more" comment describes a lookahead that doesn't happen, the `dot` variable is unused, and the branch for a missing identifier fills in `d` just before `errorExpected` throws.
-- [ ] **`CLAUDE.md` parser notes**: the `main.cpp` row says it only parses and prints a summary, but it also generates code and links an executable. The qualident note says only `p^.x` gives an unambiguous `FieldSelector`; `a[i].x`, `v(T).x` and the `.y` in `r.x.y` do too.
-
-Changes what the compiler accepts, so each needs its own failing test first:
-- [ ] **Parenthesised type guard accepted**: `v((T)).x := 1` parses as a type guard, because `parseFactor` returns the inner expression of `( ... )` and the extra parentheses are lost. The grammar allows only `"(" qualident ")"`, so it should be a syntax error.
-- [ ] **Text after the final `.`**: `parseModule` consumes the closing `.` with `expect`, which fetches one more token. `END M. @` therefore fails with "unexpected character", while `END M. junk` is accepted. Decide whether to ignore everything after the `.` or reject any trailing token, then make both cases behave the same.
+Moved to `cpp23-plan.md` on 2026-12-21 ("Parser follow-ups", before phase 2.2), because they change `src/parser.cpp` just before 2.2 does. Tracked there.

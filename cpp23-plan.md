@@ -128,6 +128,23 @@ desktop pixel for pixel.
 
 ---
 
+## Parser follow-ups (before 2.2)
+
+Moved here on 2026-12-21 from item 11 of the tracker in
+compile-kernel-plan.md, so they land before 2.2 changes the same file.
+
+The review confirmed a recursive-descent parser with one token of lookahead and no backtracking. Its main finding, a line-number check in `parseDesignator`, was fixed in 116cc1d, and the type guard description in `CLAUDE.md` in abd2577. Each item below is a separate change.
+
+No change in behaviour:
+- [ ] **Stale parser code**: `parseSet()` is declared in `src/parser.hpp` but never defined or called (`parseFactor` parses sets inline). In `parseDesignator`, the "peek one more" comment describes a lookahead that doesn't happen, the `dot` variable is unused, and the branch for a missing identifier fills in `d` just before `errorExpected` throws.
+- [ ] **`CLAUDE.md` parser notes**: the `main.cpp` row says it only parses and prints a summary, but it also generates code and links an executable. The qualident note says only `p^.x` gives an unambiguous `FieldSelector`; `a[i].x`, `v(T).x` and the `.y` in `r.x.y` do too.
+
+Changes what the compiler accepts, so each needs its own failing test first:
+- [ ] **Parenthesised type guard accepted**: `v((T)).x := 1` parses as a type guard, because `parseFactor` returns the inner expression of `( ... )` and the extra parentheses are lost. The grammar allows only `"(" qualident ")"`, so it should be a syntax error.
+- [ ] **Text after the final `.`**: `parseModule` consumes the closing `.` with `expect`, which fetches one more token. `END M. @` therefore fails with "unexpected character", while `END M. junk` is accepted. Decide whether to ignore everything after the `.` or reject any trailing token, then make both cases behave the same.
+
+---
+
 ## Phase 2: raw loops → standard library (hosted code only)
 
 Rules:
@@ -278,6 +295,9 @@ gets automated CTests; all phases finish before kernel work.)
   2026-12-21: the lexer throws `<file>:<line>:<col>: missing digit in scale
   factor` at the literal's start. The new test (5 inputs, signs included)
   failed before and passes after; full ctest 168/168 in both trees.
+- [ ] parser follow-ups (4 commits, before 2.2): stale code; `CLAUDE.md`
+  notes; `v((T)).x`; text after the final `.` (needs the user's choice:
+  ignore or reject)
 - [ ] 2.2 - [ ] 2.3 - [ ] 2.4 - [ ] 2.5 - [ ] 2.6
 - [ ] `declareRuntime` helper (with 2.3)
 - [ ] intrinsic dispatch tables (with 2.4)
