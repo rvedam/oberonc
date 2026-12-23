@@ -72,7 +72,6 @@ class Parser {
     ExprPtr parseSimpleExpression();
     ExprPtr parseTerm();
     ExprPtr parseFactor();
-    SetExpr* parseSet(); // returns heap-allocated node
     DesignPtr parseDesignator();
 
     std::optional<std::vector<ExprPtr>> parseActualParameters();

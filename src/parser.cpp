@@ -495,32 +495,16 @@ DesignPtr Parser::parseDesignator() {
     d->loc = l;
 
     // qualident = [ident "."] ident
-    // We look ahead: if ident followed by "." followed by ident → qualified
+    // Whether "a.b" names an imported object or a record field is decided in
+    // semantic analysis, so ident "." ident is always parsed as a qualident;
+    // any further "." is a field selector.
     std::string first = parseIdent();
-    // LL(1) disambiguation: is this a module-qualified name or an ident with
-    // a field selector?  In Oberon, a module prefix ident must be a known
-    // import, but at parse time we cannot distinguish – so we treat
-    // ident "." ident as a qualified name and later selectors handle further "."
-    if (kind() == TokenKind::Dot) {
-        // peek one more: if what follows '.' is an ident, treat as qualident
-        // We have only 1-token lookahead, so we tentatively consume '.' here
-        // and check that the next token is an ident.
-        Token dot = advance(); // consume '.'
-        if (kind() == TokenKind::Ident) {
-            d->module = first;
-            d->ident = parseIdent();
-        } else {
-            // Not a qualident – it was a field selector after all.
-            // Re-interpret: ident is the name, and we add a pending field sel.
-            // But we already consumed '.', so we just build it as a selector.
-            d->module = "";
-            d->ident = first;
-            // The field selector target is whatever follows (which is NOT an ident
-            // here – that's a parse error).
+    if (match(TokenKind::Dot)) {
+        if (kind() != TokenKind::Ident)
             errorExpected("identifier after '.'");
-        }
+        d->module = first;
+        d->ident = parseIdent();
     } else {
-        d->module = "";
         d->ident = first;
     }
 

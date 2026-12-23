@@ -1,4 +1,5 @@
 #include <catch2/catch_test_macros.hpp>
+#include <catch2/matchers/catch_matchers.hpp>
 #include "lexer.hpp"
 #include "parser.hpp"
 #include "ast.hpp"
@@ -564,6 +565,11 @@ TEST_CASE("Parser: missing := in assignment", "[parser]") {
 
 TEST_CASE("Parser: malformed expression", "[parser]") {
     expectParseError("MODULE M; VAR x: INTEGER; BEGIN x := + END M.");
+}
+
+TEST_CASE("Parser: a designator needs an identifier after '.'", "[parser]") {
+    REQUIRE_THROWS_WITH(parseModule("MODULE M; BEGIN r.5 := 1 END M."),
+                        "<test>:1:19: expected identifier after '.' but got '5'");
 }
 
 // -----------------------------------------------------------------------

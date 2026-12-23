@@ -136,12 +136,12 @@ compile-kernel-plan.md, so they land before 2.2 changes the same file.
 The review confirmed a recursive-descent parser with one token of lookahead and no backtracking. Its main finding, a line-number check in `parseDesignator`, was fixed in 116cc1d, and the type guard description in `CLAUDE.md` in abd2577. Each item below is a separate change.
 
 No change in behaviour:
-- [ ] **Stale parser code**: `parseSet()` is declared in `src/parser.hpp` but never defined or called (`parseFactor` parses sets inline). In `parseDesignator`, the "peek one more" comment describes a lookahead that doesn't happen, the `dot` variable is unused, and the branch for a missing identifier fills in `d` just before `errorExpected` throws.
+- [x] **Stale parser code**: `parseSet()` is declared in `src/parser.hpp` but never defined or called (`parseFactor` parses sets inline). In `parseDesignator`, the "peek one more" comment describes a lookahead that doesn't happen, the `dot` variable is unused, and the branch for a missing identifier fills in `d` just before `errorExpected` throws.
 - [ ] **`CLAUDE.md` parser notes**: the `main.cpp` row says it only parses and prints a summary, but it also generates code and links an executable. The qualident note says only `p^.x` gives an unambiguous `FieldSelector`; `a[i].x`, `v(T).x` and the `.y` in `r.x.y` do too.
 
 Changes what the compiler accepts, so each needs its own failing test first:
 - [ ] **Parenthesised type guard accepted**: `v((T)).x := 1` parses as a type guard, because `parseFactor` returns the inner expression of `( ... )` and the extra parentheses are lost. The grammar allows only `"(" qualident ")"`, so it should be a syntax error.
-- [ ] **Text after the final `.`**: `parseModule` consumes the closing `.` with `expect`, which fetches one more token. `END M. @` therefore fails with "unexpected character", while `END M. junk` is accepted. Decide whether to ignore everything after the `.` or reject any trailing token, then make both cases behave the same.
+- [ ] **Text after the final `.`**: `parseModule` consumes the closing `.` with `expect`, which fetches one more token. `END M. @` therefore fails with "unexpected character", while `END M. junk` is accepted. Decide whether to ignore everything after the `.` or reject any trailing token, then make both cases behave the same. **Decided 2026-12-22: ignore it, as Wirth's compiler does.** `ORP.Module` (ORP.Mod, 8.3.2020, people.inf.ethz.ch/wirth/ProjectOberon/Sources/ORP.Mod.txt) only checks `sym # ORS.period` and never calls `ORS.Get` after it, so nothing past the `.` is lexed.
 
 ---
 
@@ -296,8 +296,12 @@ gets automated CTests; all phases finish before kernel work.)
   factor` at the literal's start. The new test (5 inputs, signs included)
   failed before and passes after; full ctest 168/168 in both trees.
 - [ ] parser follow-ups (4 commits, before 2.2): stale code; `CLAUDE.md`
-  notes; `v((T)).x`; text after the final `.` (needs the user's choice:
-  ignore or reject)
+  notes; `v((T)).x`; text after the final `.` (ignored, as in Wirth's
+  ORP; decided 2026-12-22). Stale code done 2026-12-22: `parseSet()`
+  declaration removed; the qualident branch of `parseDesignator` uses
+  `match(Dot)`, without the unused `dot`, the wrong comment or the dead
+  assignments; a new test pins its error message (passes before and after);
+  full ctest 169/169 in both trees.
 - [ ] 2.2 - [ ] 2.3 - [ ] 2.4 - [ ] 2.5 - [ ] 2.6
 - [ ] `declareRuntime` helper (with 2.3)
 - [ ] intrinsic dispatch tables (with 2.4)
