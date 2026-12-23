@@ -519,3 +519,61 @@ END T.)";
     for (bool w : {false, true})
         CHECK(run(src, w, "", {lib}) == "10 20 10 100 7 lib 5 13 3 21 42 1103\n");
 }
+
+TEST_CASE("Run: imported modules are initialised before the modules that import them",
+          "[run][import]") {
+    // As in Project Oberon's Modules.Load: a module's imports are loaded and
+    // their bodies run before its own body. Each body runs once.
+    const char* b = R"(MODULE B; IMPORT Out;
+VAR n*: INTEGER;
+BEGIN n := 7; Out.String("B")
+END B.)";
+    const char* a = R"(MODULE A; IMPORT Out, B;
+VAR m*: INTEGER;
+BEGIN m := B.n + 1; Out.String("A")
+END A.)";
+    // T imports A only, so B is a transitive import. U imports B before A,
+    // V after A, and W under another name: B is still initialised once.
+    const char* t = R"(MODULE T; IMPORT Out, A;
+BEGIN Out.Int(A.m, 2); Out.Ln
+END T.)";
+    const char* u = R"(MODULE U; IMPORT Out, B, A;
+BEGIN Out.Int(A.m, 2); Out.Int(B.n, 2); Out.Ln
+END U.)";
+    const char* v = R"(MODULE V; IMPORT Out, A, B;
+BEGIN Out.Int(A.m, 2); Out.Int(B.n, 2); Out.Ln
+END V.)";
+    const char* x = R"(MODULE W; IMPORT Out, A, X := B;
+BEGIN Out.Int(A.m, 2); Out.Int(X.n, 2); Out.Ln
+END W.)";
+    for (bool w : {false, true}) {
+        CHECK(run(t, w, "", {b, a}) == "BA 8\n");
+        CHECK(run(u, w, "", {b, a}) == "BA 8 7\n");
+        CHECK(run(v, w, "", {b, a}) == "BA 8 7\n");
+        CHECK(run(x, w, "", {b, a}) == "BA 8 7\n");
+    }
+}
+
+TEST_CASE("Codegen: each imported module is listed once and after its own imports",
+          "[run][import]") {
+    // The driver compiles and links every module in loadedUserModules(), and
+    // oberon_main initialises them in this order.
+    std::filesystem::path dir = scratchDir() / "import_order";
+    std::filesystem::create_directories(dir);
+    std::ofstream(dir / "B.Mod") << "MODULE B; VAR n*: INTEGER; END B.";
+    std::ofstream(dir / "A.Mod") << "MODULE A; IMPORT B; VAR m*: INTEGER; END A.";
+    for (std::string_view imports : {"A", "B, A", "A, B", "A, X := B", "Y := A, B"}) {
+        std::string src = std::format("MODULE T; IMPORT {}; END T.", imports);
+        INFO(src);
+        Lexer lex(src, "<test>");
+        Parser parser(lex);
+        Module mod = parser.parseModule();
+        CodeGen cg(mod.name);
+        cg.setModulePaths(std::array{dir.string()});
+        cg.generate(mod);
+        std::vector<std::string> names;
+        for (const auto& [alias, name] : cg.loadedUserModules())
+            names.push_back(name);
+        CHECK(names == std::vector<std::string>{"B", "A"});
+    }
+}

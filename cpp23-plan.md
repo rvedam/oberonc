@@ -366,6 +366,17 @@ gets automated CTests; all phases finish before kernel work.)
   `parseModule` (one message, built with `std::format`); the codegen test
   for `m((T))` checks the error message. Left as is: "missing digit in
   scale factor" reports the literal's start, like the hex-literal error.
+- [x] `fix:` module initialisation order (found 2026-12-23 while writing a
+  test for 2.3): a module was listed in `loadedUserModules_` before its
+  imports, so `IMPORT A` (A imports B) ran A's body before B's; and a
+  module imported directly after a transitive load (`IMPORT A, B`) was
+  listed twice: initialised twice, and compiled and linked twice by the
+  driver (duplicate symbols). Now a set of loaded aliases guards the
+  recursion and each module is listed once, after its imports, as
+  Project Oberon's `Modules.Load` initialises them. Tests (run and
+  codegen) failed before and pass after. The IR of 7 Project Oberon
+  modules changes only by reordering their init calls into dependency
+  order; full ctest 177/177 in both trees, smoke tests included.
 - [ ] 2.3 - [ ] 2.4 - [ ] 2.5 - [ ] 2.6
 - [x] `declareRuntime` helper (with 2.3): done 2026-12-23.
   `declareRuntime(name, ret, params)` declares `Oberon_NEW`, `Oberon_Trap`,

@@ -50,7 +50,8 @@ class CodeGen {
         int32_ = v;
     }
 
-    // Names of user modules that were successfully loaded (alias → modName)
+    // User modules that were loaded, as (alias, modName), once per module and
+    // in dependency order: the order to initialise and link them in.
     [[nodiscard]] const std::vector<std::pair<std::string, std::string>>&
     loadedUserModules() const {
         return loadedUserModules_;
@@ -78,7 +79,12 @@ class CodeGen {
 
     // ---- Module search paths (for resolving imports) ----
     std::vector<std::string> modulePaths_;
-    std::vector<std::pair<std::string, std::string>> loadedUserModules_; // (alias, modName)
+    // (alias, modName) of each imported user module, once per module, in
+    // dependency order: a module comes after the modules it imports.
+    std::vector<std::pair<std::string, std::string>> loadedUserModules_;
+    // Aliases whose interface is loaded or being loaded. A module imported
+    // under two names is loaded once per name, but listed once above.
+    std::set<std::string> loadedAliases_;
     bool moduleInitOnly_ = false; // generate ModName_init instead of oberon_main
     bool int32_ = false;          // 32-bit INTEGER/SET (see setInt32)
     std::string sysAlias_;        // alias used to import SYSTEM (usually "SYSTEM")

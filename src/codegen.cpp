@@ -16,8 +16,10 @@
 #include <llvm/Target/TargetOptions.h>
 #include <llvm/IR/DataLayout.h>
 
+#include <algorithm>
 #include <cassert>
 #include <fstream>
+#include <ranges>
 #include <sstream>
 #include <stdexcept>
 #include <cstdlib>
@@ -552,6 +554,11 @@ void CodeGen::genImports(const std::vector<ImportEntry>& imports) {
 // Load an imported user-defined module's interface by parsing its source
 // -----------------------------------------------------------------------
 void CodeGen::loadModuleInterface(const std::string& alias, const std::string& modName) {
+    // Each alias is loaded once. It is marked before its imports are loaded,
+    // which also stops the recursion on an import cycle.
+    if (!loadedAliases_.insert(alias).second)
+        return;
+
     // Search for ModuleName.Mod in the module search paths
     std::string source;
     bool found = false;
@@ -569,7 +576,12 @@ void CodeGen::loadModuleInterface(const std::string& alias, const std::string& m
     if (!found)
         return; // silently skip; errors will surface at link time
 
-    loadedUserModules_.push_back({alias, modName});
+    // List the module once, after the modules it imports, so that it is
+    // initialised after them (as Project Oberon's Modules.Load does).
+    auto listModule = [&] {
+        if (!std::ranges::contains(loadedUserModules_ | std::views::values, modName))
+            loadedUserModules_.push_back({alias, modName});
+    };
 
     // Parse the module to extract exported procedure signatures
     Module importedMod;
@@ -578,7 +590,8 @@ void CodeGen::loadModuleInterface(const std::string& alias, const std::string& m
         Parser parser(lex);
         importedMod = parser.parseModule();
     } catch (...) {
-        return; // parse failure → skip
+        listModule(); // still linked: compiling it reports the parse error
+        return;
     }
 
     // Recursively load this module's own imports before processing its types.
@@ -587,18 +600,12 @@ void CodeGen::loadModuleInterface(const std::string& alias, const std::string& m
     for (auto& imp : importedMod.imports) {
         if (imp.name == "SYSTEM" || imp.name == "Out" || imp.name == "In")
             continue;
-        // Skip if already loaded (prevents infinite recursion and duplicate work).
-        bool already = false;
-        for (auto& [a, m] : loadedUserModules_)
-            if (m == imp.name) {
-                already = true;
-                break;
-            }
-        if (!already)
-            loadModuleInterface(imp.name, imp.name);
+        // Returns at once if this name is already loaded or being loaded.
+        loadModuleInterface(imp.name, imp.name);
         // Don't add to importedModules_: the current (top-level) module didn't
         // explicitly import this transitive dependency.
     }
+    listModule();
 
     // Import exported constants as compile-time values in the symbol table.
     std::vector<std::string> importTempConstKeys;
