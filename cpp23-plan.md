@@ -377,7 +377,20 @@ gets automated CTests; all phases finish before kernel work.)
   codegen) failed before and pass after. The IR of 7 Project Oberon
   modules changes only by reordering their init calls into dependency
   order; full ctest 177/177 in both trees, smoke tests included.
-- [ ] 2.3 - [ ] 2.4 - [ ] 2.5 - [ ] 2.6
+- [x] 2.3 `codegen.cpp`: done 2026-12-23, as two commits. f571d02: of the
+  41 loops, `lookupSym` uses `views::reverse`, multi-dimensional arrays
+  `views::reverse | views::drop(1)`, the three field-type loops become
+  `fieldLLVMTypes()` (`views::transform` + `ranges::to`), and string
+  constants use `ConstantDataArray::getString`; the transitive-import loop
+  went with the init-order fix; the rest stay (IR emitted or tables filled
+  per step, or already clear range-`for`s; the two `vd.exported[ni]` index
+  loops read no better as `zip(iota, names)`). Then procedure types resolve
+  their parameters with `paramsOf()`, like procedure declarations (one type
+  object per section instead of per name; nothing compares them). Test
+  first: records without a type name (no test reached `toLLVM`'s
+  anonymous-struct branch). IR of 44 files byte-for-byte identical after
+  each commit; clean builds, full ctest 178/178 in both trees.
+- [ ] 2.4 - [ ] 2.5 - [ ] 2.6
 - [x] `declareRuntime` helper (with 2.3): done 2026-12-23.
   `declareRuntime(name, ret, params)` declares `Oberon_NEW`, `Oberon_Trap`,
   `Out_*`, `In_*` and `HAL_*`; the comment keeps why the first two are

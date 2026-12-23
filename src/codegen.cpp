@@ -295,14 +295,7 @@ OberonTypePtr CodeGen::resolveType(const TypeExpr& te) {
         auto t = std::make_shared<OberonType>();
         t->kind = TypeKind::Procedure;
         if (pt->params) {
-            for (auto& sec : pt->params->sections)
-                for (auto& pn : sec.names) {
-                    ProcParam pp;
-                    pp.isVar = sec.isVar;
-                    pp.name = pn;
-                    pp.type = resolveType(*sec.formalType);
-                    t->params.push_back(std::move(pp));
-                }
+            t->params = paramsOf(&*pt->params);
             if (!pt->params->retIdent.empty())
                 t->retType = resolveTypeName(pt->params->retModule, pt->params->retIdent);
         }
