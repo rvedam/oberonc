@@ -130,6 +130,7 @@ class CodeGen {
     OberonTypePtr resolveTypeName(const std::string& mod, const std::string& name);
     OberonTypePtr resolveType(const TypeExpr& te);
     llvm::Type* toLLVM(OberonTypePtr t);
+    std::vector<llvm::Type*> fieldLLVMTypes(const OberonType& record);
     llvm::IntegerType* intTy();             // LLVM type of INTEGER/SET values (i32 or i64)
     llvm::ConstantInt* intConst(int64_t v); // INTEGER constant, wrapped to intTy()
     llvm::Type* realTy();                   // LLVM type of REAL (double, or float with --int32)

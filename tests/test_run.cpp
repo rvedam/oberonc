@@ -489,6 +489,24 @@ END T.)";
     CHECK(run(src, false) == "addr same field0 0\n");
 }
 
+TEST_CASE("Run: records without a type name", "[run]") {
+    // RECORD ... END written in a variable declaration gets an anonymous
+    // LLVM struct; its fields must keep their own sizes and offsets.
+    const char* src = R"(MODULE T; IMPORT Out;
+VAR g: RECORD c: CHAR; i: INTEGER; r: REAL; b: BOOLEAN END;
+PROCEDURE P;
+  VAR l: RECORD b: BYTE; n: INTEGER; s: SET END;
+BEGIN l.b := 200; l.n := -5; l.s := {1, 3};
+  Out.Int(l.b, 0); Out.Int(l.n, 3); Out.Int(ORD(3 IN l.s), 2)
+END P;
+BEGIN g.c := "x"; g.i := 123456; g.r := 2.5; g.b := TRUE;
+  Out.Char(g.c); Out.Int(g.i, 7); Out.Int(FLOOR(g.r * 2.0), 2); Out.Int(ORD(g.b), 2);
+  Out.Char(" "); P; Out.Ln
+END T.)";
+    for (bool w : {false, true})
+        CHECK(run(src, w) == "x 123456 5 1 200 -5 1\n");
+}
+
 TEST_CASE("Run: an imported module's constants, types, variables and procedures", "[run][import]") {
     const char* lib = R"(MODULE L; IMPORT Out;
 CONST Max* = 10; Twice* = Max * 2;

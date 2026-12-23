@@ -92,9 +92,9 @@ void CodeGen::writeObject(const std::string& path) {
 // Symbol-table helpers
 // -----------------------------------------------------------------------
 CodeGen::Symbol* CodeGen::lookupSym(const std::string& name) {
-    for (int i = static_cast<int>(scopes_.size()) - 1; i >= 0; --i) {
-        auto it = scopes_[i].find(name);
-        if (it != scopes_[i].end())
+    for (auto& scope : scopes_ | std::views::reverse) {
+        auto it = scope.find(name);
+        if (it != scope.end())
             return &it->second;
     }
     return nullptr;
@@ -246,10 +246,10 @@ OberonTypePtr CodeGen::resolveType(const TypeExpr& te) {
         // The first pass above built the innermost ARRAY d_last OF T.
         // Now wrap from second-to-last dimension down to the first.
         if (!t->isOpen && a->lengths.size() > 1) {
-            for (int i = static_cast<int>(a->lengths.size()) - 2; i >= 0; --i) {
+            for (const auto& len : a->lengths | std::views::reverse | std::views::drop(1)) {
                 auto outer = std::make_shared<OberonType>();
                 outer->kind = TypeKind::Array;
-                outer->length = evalConstInt(*a->lengths[static_cast<size_t>(i)]);
+                outer->length = evalConstInt(*len);
                 outer->elem = t;
                 t = outer;
             }
@@ -358,10 +358,7 @@ llvm::Type* CodeGen::toLLVM(OberonTypePtr t) {
             break;
         }
         // Create anonymous struct on the fly
-        std::vector<llvm::Type*> fieldTypes;
-        for (auto& f : t->fields)
-            fieldTypes.push_back(toLLVM(f.type));
-        result = llvm::StructType::get(ctx_, fieldTypes);
+        result = llvm::StructType::get(ctx_, fieldLLVMTypes(*t));
         break;
     }
     case TypeKind::Pointer:
@@ -372,6 +369,13 @@ llvm::Type* CodeGen::toLLVM(OberonTypePtr t) {
     if (result)
         llvmTypeCache_[t.get()] = result;
     return result;
+}
+
+// The LLVM types of a record's fields, in order.
+std::vector<llvm::Type*> CodeGen::fieldLLVMTypes(const OberonType& record) {
+    return record.fields |
+           std::views::transform([this](const RecordField& f) { return toLLVM(f.type); }) |
+           std::ranges::to<std::vector>();
 }
 
 llvm::FunctionType* CodeGen::toLLVMFunctionType(OberonTypePtr t) {
@@ -419,10 +423,7 @@ void CodeGen::fillTypeDecls(const std::vector<TypeDecl>& decls) {
             auto* st = llvm::dyn_cast_or_null<llvm::StructType>(
                 llvm::StructType::getTypeByName(ctx_, modName_ + "_" + td.name));
             if (st && st->isOpaque()) {
-                std::vector<llvm::Type*> fts;
-                for (auto& f : ot->fields)
-                    fts.push_back(toLLVM(f.type));
-                st->setBody(fts);
+                st->setBody(fieldLLVMTypes(*ot));
             }
             // Update the cached Oberon type entry with the filled-in one
             auto existing = typeTable_.find(td.name);
@@ -728,9 +729,7 @@ void CodeGen::loadModuleInterface(const std::string& alias, const std::string& m
                 auto* st = llvm::dyn_cast_or_null<llvm::StructType>(
                     llvm::StructType::getTypeByName(ctx_, qualKey));
                 if (st && st->isOpaque()) {
-                    std::vector<llvm::Type*> elts;
-                    for (auto& [fn, ft] : filled->fields)
-                        elts.push_back(toLLVM(ft));
+                    std::vector<llvm::Type*> elts = fieldLLVMTypes(*filled);
                     if (!elts.empty())
                         st->setBody(elts);
                 }
@@ -1210,15 +1209,10 @@ llvm::GlobalVariable* CodeGen::getOrCreateStrLit(const std::string& content) {
     if (it != strLiterals_.end())
         return it->second;
 
-    // Create [N+1 x i8] null-terminated constant
-    auto* arrTy = llvm::ArrayType::get(llvm::Type::getInt8Ty(ctx_), content.size() + 1);
-    std::vector<llvm::Constant*> chars;
-    for (unsigned char c : content)
-        chars.push_back(llvm::ConstantInt::get(llvm::Type::getInt8Ty(ctx_), c));
-    chars.push_back(llvm::ConstantInt::get(llvm::Type::getInt8Ty(ctx_), 0));
-    auto* init = llvm::ConstantArray::get(arrTy, chars);
-    auto* gv = new llvm::GlobalVariable(*llvmMod_, arrTy, true, llvm::GlobalValue::PrivateLinkage,
-                                        init, ".str");
+    // [N+1 x i8], null-terminated
+    auto* init = llvm::ConstantDataArray::getString(ctx_, content, /*AddNull=*/true);
+    auto* gv = new llvm::GlobalVariable(*llvmMod_, init->getType(), true,
+                                        llvm::GlobalValue::PrivateLinkage, init, ".str");
     gv->setUnnamedAddr(llvm::GlobalValue::UnnamedAddr::Global);
     strLiterals_[content] = gv;
     return gv;
