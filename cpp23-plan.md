@@ -410,7 +410,17 @@ gets automated CTests; all phases finish before kernel work.)
   (no expression is wider with --int32, where SYSTEM.ADR is 32 bits); and
   hosted --int32 programs cannot use SYSTEM.ADR addresses (above 4 GiB),
   so those tests run 64-bit only.
-- [ ] 2.4 - [ ] 2.5 - [ ] 2.6
+- [ ] 2.4 `codegen_gen.cpp` (5 commits planned 2026-12-23: loops, then dispatch
+  tables for SYSTEM functions, SYSTEM procedures, built-in functions with
+  their result types, built-in procedures). Loops done: of 15, `genAddr`
+  takes `views::take` of its selectors (count clamped: `take` is signed and
+  the default `maxSelectors` is now `numeric_limits<size_t>::max()`, not the
+  C macro `SIZE_MAX`), integer `CASE` uses a range-`for`, `$...$` bytes use
+  `ConstantDataArray::get`; the `exprType` name search goes with the
+  built-in function table; the other 11 stay (IR per step, two indices,
+  stride-2 decoding without `views::chunk`, `typeOfDesig` is the phase 3
+  `std::visit` item). IR identical; ctest 190/190 in both trees.
+- [ ] 2.5 - [ ] 2.6
 - [x] `declareRuntime` helper (with 2.3): done 2026-12-23.
   `declareRuntime(name, ret, params)` declares `Oberon_NEW`, `Oberon_Trap`,
   `Out_*`, `In_*` and `HAL_*`; the comment keeps why the first two are

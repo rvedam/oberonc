@@ -10,6 +10,7 @@
 #include <llvm/Support/raw_ostream.h>
 #include <llvm/Target/TargetMachine.h>
 
+#include <limits>
 #include <set>
 #include <span>
 #include <string>
@@ -181,7 +182,8 @@ class CodeGen {
     };
 
     llvm::Value* genExpr(const Expr& e);
-    AddrResult genAddr(const Designator& d, size_t maxSelectors = SIZE_MAX);
+    AddrResult genAddr(const Designator& d,
+                       std::size_t maxSelectors = std::numeric_limits<std::size_t>::max());
     std::vector<llvm::Value*> genArgs(const std::vector<ExprPtr>* actuals, llvm::FunctionType* fty,
                                       const std::vector<Formal>* formals);
     void genArrayOrRecordCopy(llvm::Value* dst, OberonTypePtr dstTy, const Expr& src,

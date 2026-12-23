@@ -6,6 +6,9 @@
 #include <llvm/IR/DataLayout.h>
 #include <llvm/IR/Intrinsics.h>
 
+#include <algorithm>
+#include <ranges>
+
 // -----------------------------------------------------------------------
 // Type-of helper  (used to know which LLVM ops to emit)
 // -----------------------------------------------------------------------
@@ -107,10 +110,10 @@ CodeGen::AddrResult CodeGen::genAddr(const Designator& d, size_t maxSelectors) {
         // VAR param: llvmVal is already the address of the value
     }
 
-    // Apply selectors (only the first maxSelectors of them)
-    size_t nSel = std::min(maxSelectors, d.selectors.size());
-    for (size_t si = 0; si < nSel; ++si) {
-        auto& sel = d.selectors[si];
+    // Apply selectors (only the first maxSelectors of them). The count is
+    // clamped first: views::take takes a signed count, and the default
+    // maxSelectors (all selectors) is the largest size_t.
+    for (auto& sel : d.selectors | std::views::take(std::min(maxSelectors, d.selectors.size()))) {
         if (auto* fs = std::get_if<FieldSelector>(&sel)) {
             // Field access: dereference if pointer, then GEP
             if (ty->kind == TypeKind::Pointer) {
@@ -851,15 +854,9 @@ llvm::Value* CodeGen::genSysCallVal(const DesignatorExpr& de) {
                     };
                     bytes.push_back(static_cast<uint8_t>(hexval(hex[i]) * 16 + hexval(hex[i + 1])));
                 }
-                auto* i8t = llvm::Type::getInt8Ty(ctx_);
-                auto* arrTy = llvm::ArrayType::get(i8t, bytes.size());
-                std::vector<llvm::Constant*> elems;
-                elems.reserve(bytes.size());
-                for (uint8_t b : bytes)
-                    elems.push_back(llvm::ConstantInt::get(i8t, b));
-                auto* cArr = llvm::ConstantArray::get(arrTy, elems);
+                auto* cArr = llvm::ConstantDataArray::get(ctx_, bytes);
                 auto* gv =
-                    new llvm::GlobalVariable(*llvmMod_, arrTy, /*isConst=*/true,
+                    new llvm::GlobalVariable(*llvmMod_, cArr->getType(), /*isConst=*/true,
                                              llvm::GlobalValue::PrivateLinkage, cArr, ".hexbytes");
                 return b_->CreatePtrToInt(gv, it, "adr");
             }
@@ -1721,8 +1718,7 @@ void CodeGen::genCase(const CaseStmt& s) {
 
     // Integer/CHAR CASE: standard switch via chained comparisons
     auto* expr = coerce(genExpr(*s.expr), intTy()); // CHAR zero-extends
-    for (size_t armIdx = 0; armIdx < s.arms.size(); ++armIdx) {
-        auto& arm = s.arms[armIdx];
+    for (auto& arm : s.arms) {
         if (arm.labels.empty())
             continue;
 
