@@ -142,6 +142,8 @@ class CodeGen {
     // Declaration generation
     // ----------------------------------------------------------------
     void genImports(const std::vector<ImportEntry>& imports);
+    void declareRuntime(const std::string& name, llvm::Type* ret,
+                        llvm::ArrayRef<llvm::Type*> params);
     void loadModuleInterface(const std::string& alias, const std::string& modName);
     void genConstDecls(const std::vector<ConstDecl>& decls, bool global);
     void genVarDecls(const std::vector<VarDecl>& decls, bool global);

@@ -367,7 +367,11 @@ gets automated CTests; all phases finish before kernel work.)
   for `m((T))` checks the error message. Left as is: "missing digit in
   scale factor" reports the literal's start, like the hex-literal error.
 - [ ] 2.3 - [ ] 2.4 - [ ] 2.5 - [ ] 2.6
-- [ ] `declareRuntime` helper (with 2.3)
+- [x] `declareRuntime` helper (with 2.3): done 2026-12-23.
+  `declareRuntime(name, ret, params)` declares `Oberon_NEW`, `Oberon_Trap`,
+  `Out_*`, `In_*` and `HAL_*`; the comment keeps why the first two are
+  always declared. IR of 44 files byte-for-byte identical (`Features.Mod`
+  covers `In` and its `--int32` wrappers); full ctest 175/175 in both trees.
 - [ ] intrinsic dispatch tables (with 2.4)
 - [ ] phase 3 (feature list fixed after Q1)
 - [ ] phase 3: `std::visit` over selectors in codegen

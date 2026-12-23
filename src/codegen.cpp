@@ -453,24 +453,26 @@ void CodeGen::fillTypeDecls(const std::vector<TypeDecl>& decls) {
 // Import declarations
 // Declares external C functions matching the runtime library.
 // -----------------------------------------------------------------------
+// Declares a runtime function (external linkage, implemented in the host or
+// bare-metal runtime) and records it in extFuncs_ under its name.
+void CodeGen::declareRuntime(const std::string& name, llvm::Type* ret,
+                             llvm::ArrayRef<llvm::Type*> params) {
+    auto* ft = llvm::FunctionType::get(ret, params, false);
+    extFuncs_[name] =
+        llvm::Function::Create(ft, llvm::Function::ExternalLinkage, name, llvmMod_.get());
+}
+
 void CodeGen::genImports(const std::vector<ImportEntry>& imports) {
     auto* voidTy = llvm::Type::getVoidTy(ctx_);
     auto* p = ptrTy();
     auto* i64 = llvm::Type::getInt64Ty(ctx_);
     auto* dbl = llvm::Type::getDoubleTy(ctx_);
 
-    // Always declare Oberon_NEW (used by the NEW() built-in)
-    {
-        auto* ft = llvm::FunctionType::get(p, {i64}, false);
-        extFuncs_["Oberon_NEW"] = llvm::Function::Create(ft, llvm::Function::ExternalLinkage,
-                                                         "Oberon_NEW", llvmMod_.get());
-    }
-    // Always declare Oberon_Trap (used by ASSERT built-in)
-    {
-        auto* ft = llvm::FunctionType::get(voidTy, {}, false);
-        extFuncs_["Oberon_Trap"] = llvm::Function::Create(ft, llvm::Function::ExternalLinkage,
-                                                          "Oberon_Trap", llvmMod_.get());
-    }
+    // NEW and ASSERT are built-ins that need no IMPORT, so their runtime
+    // functions are always declared; Out_*, In_* and HAL_* only when their
+    // module is imported.
+    declareRuntime("Oberon_NEW", p, {i64});
+    declareRuntime("Oberon_Trap", voidTy, {});
 
     for (auto& imp : imports) {
         std::string modAlias = imp.alias.empty() ? imp.name : imp.alias;
@@ -478,24 +480,15 @@ void CodeGen::genImports(const std::vector<ImportEntry>& imports) {
         std::string mod = imp.name;
 
         if (mod == "Out") {
-            auto decl = [&](const char* fn, llvm::FunctionType* ft) {
-                auto* f =
-                    llvm::Function::Create(ft, llvm::Function::ExternalLinkage, fn, llvmMod_.get());
-                extFuncs_[std::string(fn)] = f;
-            };
-            decl("Out_String", llvm::FunctionType::get(voidTy, {p}, false));
-            decl("Out_Ln", llvm::FunctionType::get(voidTy, {}, false));
-            decl("Out_Int", llvm::FunctionType::get(voidTy, {i64, i64}, false));
-            decl("Out_Real", llvm::FunctionType::get(voidTy, {dbl, i64}, false));
-            decl("Out_Char", llvm::FunctionType::get(voidTy, {llvm::Type::getInt8Ty(ctx_)}, false));
+            declareRuntime("Out_String", voidTy, {p});
+            declareRuntime("Out_Ln", voidTy, {});
+            declareRuntime("Out_Int", voidTy, {i64, i64});
+            declareRuntime("Out_Real", voidTy, {dbl, i64});
+            declareRuntime("Out_Char", voidTy, {llvm::Type::getInt8Ty(ctx_)});
         } else if (mod == "In") {
-            auto decl = [&](const char* fn, llvm::FunctionType* ft) {
-                extFuncs_[std::string(fn)] =
-                    llvm::Function::Create(ft, llvm::Function::ExternalLinkage, fn, llvmMod_.get());
-            };
-            decl("In_Int", llvm::FunctionType::get(voidTy, {p}, false));
-            decl("In_Real", llvm::FunctionType::get(voidTy, {p}, false));
-            decl("In_Char", llvm::FunctionType::get(voidTy, {p}, false));
+            declareRuntime("In_Int", voidTy, {p});
+            declareRuntime("In_Real", voidTy, {p});
+            declareRuntime("In_Char", voidTy, {p});
             // With --int32, INTEGER and REAL variables are narrower than the
             // runtime's int64_t*/double* parameters: call through private
             // wrappers that read into a full-width temporary and narrow it.
@@ -540,12 +533,9 @@ void CodeGen::genImports(const std::vector<ImportEntry>& imports) {
                 {"HAL_Mouse", 0, true},           {"HAL_Keyboard", 0, true},
                 {"HAL_ReadSector", 2, false},     {"HAL_WriteSector", 2, false},
             };
-            for (auto& h : halFns) {
-                std::vector<llvm::Type*> ps(h.nargs, i64);
-                auto* ft = llvm::FunctionType::get(h.returns ? i64 : voidTy, ps, false);
-                extFuncs_[h.name] = llvm::Function::Create(ft, llvm::Function::ExternalLinkage,
-                                                           h.name, llvmMod_.get());
-            }
+            for (auto& h : halFns)
+                declareRuntime(h.name, h.returns ? i64 : voidTy,
+                               std::vector<llvm::Type*>(h.nargs, i64));
         }
         // SYSTEM: all procedures are compiler intrinsics — no runtime declarations
         else if (mod == "SYSTEM") {
