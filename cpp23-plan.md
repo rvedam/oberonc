@@ -390,6 +390,26 @@ gets automated CTests; all phases finish before kernel work.)
   first: records without a type name (no test reached `toLLVM`'s
   anonymous-struct branch). IR of 44 files byte-for-byte identical after
   each commit; clean builds, full ctest 178/178 in both trees.
+- [x] `test:` pin the built-ins and SYSTEM intrinsics before 2.4 (2026-12-23):
+  a coverage run (all non-smoke tests plus compiling the 22 modules) found
+  ABS, SYSTEM.ADC/SBC/COND/LED never compiled, the result-type branches of
+  `exprType` never reached, and no test of a wrong argument count or of an
+  argument error. 12 new tests (`[builtin]` tag, plus a type guard inside a
+  comparison) pin today's behaviour, all passing before any change;
+  `codegen_gen.cpp` lines 89.0% → 92.6%, branches 73.7% → 79.7%; full
+  ctest 190/190 in both trees. Found and left for decisions after the
+  refactor (each its own `fix:` if wanted):
+  - a built-in with a wrong argument count fails as "unknown procedure: X";
+    `INC(i, 1, 2)`, `INCL(s, 1, 2)`, `ASSERT(TRUE, 1)`, `LEN(a, 1)` are
+    accepted with the extra argument ignored;
+  - SYSTEM.COND, H, REG, LDREG and LED accept any argument count;
+  - `ASSERT(1)` (not BOOLEAN) is accepted;
+  - `SYSTEM.VAL(A, r)` with a record r and an array type A emits invalid
+    IR ("Invalid bitcast") instead of a conversion or an error.
+  Not testable as is: SYSTEM.PUT's narrowing of a value wider than INTEGER
+  (no expression is wider with --int32, where SYSTEM.ADR is 32 bits); and
+  hosted --int32 programs cannot use SYSTEM.ADR addresses (above 4 GiB),
+  so those tests run 64-bit only.
 - [ ] 2.4 - [ ] 2.5 - [ ] 2.6
 - [x] `declareRuntime` helper (with 2.3): done 2026-12-23.
   `declareRuntime(name, ret, params)` declares `Oberon_NEW`, `Oberon_Trap`,

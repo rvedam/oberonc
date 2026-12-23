@@ -489,6 +489,88 @@ END T.)";
     CHECK(run(src, false) == "addr same field0 0\n");
 }
 
+TEST_CASE("Run: ABS of INTEGER and REAL", "[run][builtin]") {
+    const char* src = R"(MODULE T; IMPORT Out;
+VAR i: INTEGER; r: REAL;
+BEGIN i := -7; r := -2.5;
+  Out.Int(ABS(i), 0); Out.Int(ABS(7), 2); Out.Int(ABS(0), 2);
+  Out.Real(ABS(r), 5); Out.Real(ABS(1.5), 5); Out.Ln
+END T.)";
+    for (bool w : {false, true})
+        CHECK(run(src, w) == "7 7 0  2.5  1.5\n");
+}
+
+TEST_CASE("Run: the SYSTEM stubs ADC SBC UML COND H REG LDREG and LED", "[run][builtin]") {
+    // ADC and SBC are a plain add and subtract here; COND is FALSE, H and REG
+    // are 0, and LDREG and LED do nothing.
+    const char* src = R"(MODULE T; IMPORT Out, SYSTEM;
+BEGIN
+  Out.Int(SYSTEM.ADC(2, 3), 0); Out.Int(SYSTEM.SBC(9, 4), 2);
+  Out.Int(SYSTEM.UML(65536, 196608), 2);
+  Out.Int(ORD(SYSTEM.COND(1)), 2); Out.Int(SYSTEM.H(1), 2); Out.Int(SYSTEM.REG(1), 2);
+  SYSTEM.LDREG(1, 2); SYSTEM.LED(3); Out.Ln
+END T.)";
+    for (bool w : {false, true})
+        CHECK(run(src, w) == "5 5 3 0 0 0\n");
+}
+
+TEST_CASE("Run: built-in function results inside larger expressions", "[run][builtin]") {
+    // The result type of a built-in decides whether "-" and "+" are set or
+    // number operations and whether "=" compares strings: each case here
+    // must stay a number, character or BOOLEAN operation.
+    const char* src = R"(MODULE T; IMPORT Out, SYSTEM;
+VAR i: INTEGER; s: SET; ok: BOOLEAN; ch: CHAR; a: ARRAY 4 OF BYTE;
+BEGIN
+  i := -ABS(-3); Out.Int(i, 0); Out.Int(ABS(-3) + 1, 3);
+  Out.Real(-FLT(2), 5); Out.Real(FLT(3) / 2.0, 5);
+  Out.Int(-LSL(1, 3), 4); Out.Int(-ASR(-16, 2), 3); Out.Int(-ROR(2, 1), 3);
+  ok := CHR(65) = "A"; Out.Int(ORD(ok), 2); ch := CHR(66); Out.Char(ch);
+  ok := ODD(3) = TRUE; Out.Int(ORD(ok), 2); ok := ~ODD(3); Out.Int(ORD(ok), 2);
+  ok := SYSTEM.COND(0) = FALSE; Out.Int(ORD(ok), 2);
+  Out.Int(LEN(a) + 1, 2); Out.Int(FLOOR(2.7) * 2, 2); Out.Int(-ORD("A"), 4);
+  s := {1} + SYSTEM.VAL(SET, 4); Out.Int(SYSTEM.VAL(INTEGER, s), 3); Out.Ln
+END T.)";
+    for (bool w : {false, true})
+        CHECK(run(src, w) == "-3  4   -2  1.5  -8  4 -1 1B 1 0 1 5 4 -65  6\n");
+}
+
+TEST_CASE("Run: a type guard used as a value inside a comparison", "[run]") {
+    const char* src = R"(MODULE T; IMPORT Out;
+TYPE B = POINTER TO BD; BD = RECORD END;
+  D = POINTER TO DD; DD = RECORD (BD) x: INTEGER END;
+VAR b: B; d: D;
+BEGIN NEW(d); b := d;
+  Out.Int(ORD(b(D) = d), 0); Out.Int(ORD(b(D) # NIL), 2); Out.Ln
+END T.)";
+    for (bool w : {false, true})
+        CHECK(run(src, w) == "1 1\n");
+}
+
+TEST_CASE("Run: SYSTEM.VAL between integer types", "[run][builtin]") {
+    const char* src = R"(MODULE T; IMPORT Out, SYSTEM;
+VAR b, c: BYTE; i: INTEGER;
+BEGIN b := SYSTEM.VAL(BYTE, 300); Out.Int(b, 0);
+  c := 200; i := SYSTEM.VAL(INTEGER, c); Out.Int(i, 4); Out.Ln
+END T.)";
+    for (bool w : {false, true})
+        CHECK(run(src, w) == "44 200\n");
+}
+
+TEST_CASE("Run: SYSTEM memory access through BIT and hex byte literals", "[run][builtin]") {
+    // 64-bit only: with --int32, SYSTEM.ADR is a 32-bit INTEGER and cannot
+    // hold a hosted address (the kernel's addresses are below 4 GiB).
+    const char* src = R"(MODULE T; IMPORT Out, SYSTEM;
+VAR k: INTEGER; b: BYTE;
+BEGIN k := 5;
+  Out.Int(ORD(SYSTEM.BIT(SYSTEM.ADR(k), 0)), 0); Out.Int(ORD(SYSTEM.BIT(SYSTEM.ADR(k), 1)), 2);
+  Out.Int(ORD(SYSTEM.BIT(SYSTEM.ADR(k), 2) = TRUE), 2);
+  SYSTEM.GET(SYSTEM.ADR($0a 1B ff$), b); Out.Int(b, 3);
+  SYSTEM.GET(SYSTEM.ADR($0a 1B ff$) + 1, b); Out.Int(b, 3);
+  SYSTEM.GET(SYSTEM.ADR($0a 1B ff$) + 2, b); Out.Int(b, 4); Out.Ln
+END T.)";
+    CHECK(run(src, false) == "1 0 1 10 27 255\n");
+}
+
 TEST_CASE("Run: records without a type name", "[run]") {
     // RECORD ... END written in a variable declaration gets an anonymous
     // LLVM struct; its fields must keep their own sizes and offsets.

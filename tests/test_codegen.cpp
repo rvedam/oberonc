@@ -636,3 +636,129 @@ END IsTest.
     INFO(err);
     CHECK(err.empty());
 }
+
+// -----------------------------------------------------------------------
+// Built-ins and SYSTEM intrinsics: argument counts and argument errors.
+// These pin today's behaviour, including the questionable parts noted
+// below, so that refactoring the intrinsic dispatch changes none of it.
+// -----------------------------------------------------------------------
+
+// A module around one statement, with a variable of each kind the cases use.
+static std::string inModule(std::string_view stmt) {
+    return std::format("MODULE B; IMPORT SYSTEM;\n"
+                       "TYPE P = POINTER TO RECORD END;\n"
+                       "VAR i: INTEGER; s: SET; p: P; b: BOOLEAN; c: CHAR; a: ARRAY 3 OF INTEGER;\n"
+                       "BEGIN {}\nEND B.",
+                       stmt);
+}
+
+TEST_CASE("Built-ins: a call with too few or too many arguments is an ordinary call",
+          "[codegen][builtin]") {
+    // The built-in's handler checks the count and declines; the call then
+    // fails as a call of an unknown procedure (a misleading message).
+    struct Case {
+        std::string_view stmt, name;
+    };
+    for (auto [stmt, name] : std::initializer_list<Case>{
+             {"i := ABS()", "ABS"},
+             {"i := ABS(1, 2)", "ABS"},
+             {"b := ODD(1, 2)", "ODD"},
+             {"i := LEN()", "LEN"},
+             {"i := ORD()", "ORD"},
+             {"i := ORD(1, 2)", "ORD"},
+             {"c := CHR()", "CHR"},
+             {"i := FLOOR()", "FLOOR"},
+             {"i := FLT()", "FLT"},
+             {"i := LSL(1)", "LSL"},
+             {"i := LSL(1, 2, 3)", "LSL"},
+             {"i := ASR(1)", "ASR"},
+             {"i := ROR(1)", "ROR"},
+             {"INC()", "INC"},
+             {"DEC()", "DEC"},
+             {"INCL(s)", "INCL"},
+             {"EXCL(s)", "EXCL"},
+             {"ASSERT()", "ASSERT"},
+             {"NEW(p, p)", "NEW"},
+         }) {
+        INFO(stmt);
+        CHECK(tryCompile(inModule(stmt)) == std::format("codegen: unknown procedure: {}", name));
+    }
+}
+
+TEST_CASE("Built-ins: extra arguments that are accepted and ignored", "[codegen][builtin]") {
+    for (std::string_view stmt : {"INC(i, 1, 2)", "DEC(i, 1, 2)", "INCL(s, 1, 2)", "EXCL(s, 1, 2)",
+                                  "ASSERT(TRUE, 1)", "i := LEN(a, 1)"}) {
+        INFO(stmt);
+        CHECK(tryCompileVerify(inModule(stmt)).empty());
+    }
+}
+
+TEST_CASE("SYSTEM: intrinsics that check their argument count", "[codegen][builtin]") {
+    struct Case {
+        std::string_view stmt, error;
+    };
+    for (auto [stmt, error] : std::initializer_list<Case>{
+             {"i := SYSTEM.ADR()", "SYSTEM.ADR requires one argument"},
+             {"i := SYSTEM.SIZE()", "SYSTEM.SIZE requires one argument"},
+             {"b := SYSTEM.BIT(1)", "SYSTEM.BIT requires two arguments"},
+             {"i := SYSTEM.VAL(INTEGER)", "SYSTEM.VAL requires two arguments"},
+             {"i := SYSTEM.ADC(1)", "SYSTEM.ADC requires two arguments"},
+             {"i := SYSTEM.SBC(1)", "SYSTEM.SBC requires two arguments"},
+             {"i := SYSTEM.UML(1)", "SYSTEM.UML requires two arguments"},
+             {"SYSTEM.GET(1)", "SYSTEM.GET requires two arguments"},
+             {"SYSTEM.PUT(1)", "SYSTEM.PUT requires two arguments"},
+             {"SYSTEM.COPY(1, 2)", "SYSTEM.COPY requires three arguments"},
+         }) {
+        INFO(stmt);
+        CHECK(tryCompile(inModule(stmt)) == std::format("codegen: {}", error));
+    }
+}
+
+TEST_CASE("SYSTEM: COND H REG LDREG and LED accept any argument count", "[codegen][builtin]") {
+    // These are stubs on the hosted and bare-metal targets and do not look
+    // at their arguments.
+    for (std::string_view stmt : {"b := SYSTEM.COND()", "i := SYSTEM.H()", "i := SYSTEM.H(1, 2)",
+                                  "i := SYSTEM.REG()", "i := SYSTEM.REG(1, 2)", "SYSTEM.LDREG(1)",
+                                  "SYSTEM.LDREG(1, 2, 3)", "SYSTEM.LED()", "SYSTEM.LED(1, 2)"}) {
+        INFO(stmt);
+        CHECK(tryCompileVerify(inModule(stmt)).empty());
+    }
+}
+
+TEST_CASE("Built-ins and SYSTEM: argument errors", "[codegen][builtin]") {
+    struct Case {
+        std::string_view stmt, error;
+    };
+    for (auto [stmt, error] : std::initializer_list<Case>{
+             {"INC(5)", "INC: first argument must be a variable"},
+             {"DEC(5)", "DEC: first argument must be a variable"},
+             {"INCL(5, 1)", "INCL: first argument must be a SET variable"},
+             {"EXCL(5, 1)", "EXCL: first argument must be a SET variable"},
+             {"NEW(i)", "NEW argument must be a POINTER type"},
+             {"NEW(p^)", "NEW argument must be a POINTER type"},
+             {"NEW(NIL)", "NEW requires a simple pointer variable"},
+             {"NEW(ABS(p))", "NEW requires a simple pointer variable"},
+             {"INC(ABS(i))", "INC: first argument must be a variable"},
+             {"DEC(ABS(i))", "DEC: first argument must be a variable"},
+             {"INCL(ABS(i), 1)", "INCL: first argument must be a SET variable"},
+             {"EXCL(ABS(i), 1)", "EXCL: first argument must be a SET variable"},
+             {"SYSTEM.GET(1, ABS(i))", "SYSTEM.GET second argument must be a variable"},
+             {"i := SYSTEM.ADR(ABS(1))",
+              "SYSTEM.ADR argument must be a variable, procedure, or hex byte literal"},
+             {"i := SYSTEM.SIZE(Nope)", "SYSTEM.SIZE argument must be a type name"},
+             {"i := SYSTEM.VAL(Nope, 1)", "SYSTEM.VAL first argument must be a type name"},
+             {"SYSTEM.GET(1, 2)", "SYSTEM.GET second argument must be a variable"},
+             {"i := SYSTEM.ADR(1)",
+              "SYSTEM.ADR argument must be a variable, procedure, or hex byte literal"},
+             {"SYSTEM.FOO(1)", "unknown SYSTEM procedure: FOO"},
+             {"i := SYSTEM.FOO(1)", "unknown SYSTEM function: FOO"},
+         }) {
+        INFO(stmt);
+        CHECK(tryCompile(inModule(stmt)) == std::format("codegen: {}", error));
+    }
+}
+
+TEST_CASE("Built-ins: ASSERT accepts a condition that is not BOOLEAN", "[codegen][builtin]") {
+    // There is no type check: an INTEGER condition is compared with 0.
+    CHECK(tryCompileVerify(inModule("ASSERT(1)")).empty());
+}
