@@ -141,7 +141,7 @@ No change in behaviour:
 
 Changes what the compiler accepts, so each needs its own failing test first:
 - [x] **Parenthesised type guard accepted**: `v((T)).x := 1` parses as a type guard, because `parseFactor` returns the inner expression of `( ... )` and the extra parentheses are lost. The grammar allows only `"(" qualident ")"`, so it should be a syntax error.
-- [ ] **Text after the final `.`**: `parseModule` consumes the closing `.` with `expect`, which fetches one more token. `END M. @` therefore fails with "unexpected character", while `END M. junk` is accepted. Decide whether to ignore everything after the `.` or reject any trailing token, then make both cases behave the same. **Decided 2026-12-22: ignore it, as Wirth's compiler does.** `ORP.Module` (ORP.Mod, 8.3.2020, people.inf.ethz.ch/wirth/ProjectOberon/Sources/ORP.Mod.txt) only checks `sym # ORS.period` and never calls `ORS.Get` after it, so nothing past the `.` is lexed.
+- [x] **Text after the final `.`**: `parseModule` consumes the closing `.` with `expect`, which fetches one more token. `END M. @` therefore fails with "unexpected character", while `END M. junk` is accepted. Decide whether to ignore everything after the `.` or reject any trailing token, then make both cases behave the same. **Decided 2026-12-22: ignore it, as Wirth's compiler does.** `ORP.Module` (ORP.Mod, 8.3.2020, people.inf.ethz.ch/wirth/ProjectOberon/Sources/ORP.Mod.txt) only checks `sym # ORS.period` and never calls `ORS.Get` after it, so nothing past the `.` is lexed.
 
 ---
 
@@ -295,7 +295,7 @@ gets automated CTests; all phases finish before kernel work.)
   2026-12-21: the lexer throws `<file>:<line>:<col>: missing digit in scale
   factor` at the literal's start. The new test (5 inputs, signs included)
   failed before and passes after; full ctest 168/168 in both trees.
-- [ ] parser follow-ups (4 commits, before 2.2): stale code; `CLAUDE.md`
+- [x] parser follow-ups (4 commits, before 2.2): stale code; `CLAUDE.md`
   notes; `v((T)).x`; text after the final `.` (ignored, as in Wirth's
   ORP; decided 2026-12-22). Stale code done 2026-12-22: `parseSet()`
   declaration removed; the qualident branch of `parseDesignator` uses
@@ -307,7 +307,10 @@ gets automated CTests; all phases finish before kernel work.)
   parser's two guard foldings and codegen's `typeGuardOf()` (`a := m((T))`
   was still a guard there). New tests: 6 parser inputs and 1 codegen case
   failed before and pass after; `P((x))`/`F((x))` stay calls. Full ctest
-  172/172 in both trees.
+  172/172 in both trees. Text after the final `.` done 2026-12-22:
+  `parseModule` checks the `.` without `advance()`, so nothing after it is
+  lexed. The new test (7 tails, 5 of them lexer errors) failed for those 5
+  before and passes after; full ctest 173/173 in both trees.
 - [ ] 2.2 - [ ] 2.3 - [ ] 2.4 - [ ] 2.5 - [ ] 2.6
 - [ ] `declareRuntime` helper (with 2.3)
 - [ ] intrinsic dispatch tables (with 2.4)

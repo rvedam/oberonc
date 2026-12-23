@@ -38,6 +38,19 @@ TEST_CASE("Parser: module must end with dot", "[parser]") {
     expectParseError("MODULE M; END M");
 }
 
+TEST_CASE("Parser: text after the final '.' is not read", "[parser]") {
+    // As in Wirth's ORP: Module checks for the period and reads no further
+    // symbol, so nothing after it is lexed, valid tokens or not.
+    for (std::string_view tail :
+         {" junk", " @", " \"open string", " (* open comment", " $01", " 1.0E", "\nnotes: 100%"}) {
+        std::string src = std::string("MODULE M; END M.") + std::string(tail);
+        INFO(src);
+        Module m;
+        CHECK_NOTHROW(m = parseModule(src));
+        CHECK(m.name == "M");
+    }
+}
+
 // -----------------------------------------------------------------------
 // Imports
 // -----------------------------------------------------------------------

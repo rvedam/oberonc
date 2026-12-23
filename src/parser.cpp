@@ -1009,7 +1009,10 @@ Module Parser::parseModule() {
     if (closing != m.name)
         error(std::format("closing identifier '{}' does not match module name '{}'", closing,
                           m.name));
-    expect(TokenKind::Dot);
+    // Check the final '.' without consuming it: advance() would lex the next
+    // token. Like Wirth's ORP, nothing after the module's '.' is read.
+    if (kind() != TokenKind::Dot)
+        errorExpected(std::string("'") + tokenKindName(TokenKind::Dot) + "'");
 
     return m;
 }
