@@ -60,6 +60,12 @@ TEST_CASE("Parser: module must end with dot", "[parser]") {
     expectParseError("MODULE M; END M");
 }
 
+TEST_CASE("Parser: a missing token is reported the same way everywhere", "[parser]") {
+    // expect() and the final '.' of parseModule give the same message form.
+    REQUIRE_THROWS_WITH(parseModule("MODULE M END M."), "<test>:1:10: expected ';' but got 'END'");
+    REQUIRE_THROWS_WITH(parseModule("MODULE M; END M;"), "<test>:1:16: expected '.' but got ';'");
+}
+
 TEST_CASE("Parser: text after the final '.' is not read", "[parser]") {
     // As in Wirth's ORP: Module checks for the period and reads no further
     // symbol, so nothing after it is lexed, valid tokens or not.

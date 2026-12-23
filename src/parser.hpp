@@ -40,6 +40,9 @@ class Parser {
     // Consume and return the current token; advance to next.
     Token advance();
 
+    // Throw unless the current token is of kind k; does not consume it.
+    void check(TokenKind k);
+
     // Consume token of expected kind, throw if mismatch.
     Token expect(TokenKind k);
 

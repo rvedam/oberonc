@@ -15,9 +15,13 @@ Token Parser::advance() {
     return t;
 }
 
-Token Parser::expect(TokenKind k) {
+void Parser::check(TokenKind k) {
     if (cur_.kind != k)
-        errorExpected(std::string("'") + tokenKindName(k) + "'");
+        errorExpected(std::format("'{}'", tokenKindName(k)));
+}
+
+Token Parser::expect(TokenKind k) {
+    check(k);
     return advance();
 }
 
@@ -934,8 +938,7 @@ Module Parser::parseModule() {
                           m.name));
     // Check the final '.' without consuming it: advance() would lex the next
     // token. Like Wirth's ORP, nothing after the module's '.' is read.
-    if (kind() != TokenKind::Dot)
-        errorExpected(std::string("'") + tokenKindName(TokenKind::Dot) + "'");
+    check(TokenKind::Dot);
 
     return m;
 }

@@ -361,6 +361,11 @@ gets automated CTests; all phases finish before kernel work.)
   IR of the 22 test and Project Oberon modules (64-bit and `--int32`, 44
   files) is byte-for-byte identical before and after; full ctest 174/174 in
   both trees.
+- [x] 2.2 review follow-ups (2026-12-22, in pushed code): `check(TokenKind)`
+  tests a token without consuming it, for `expect()` and the final `.` of
+  `parseModule` (one message, built with `std::format`); the codegen test
+  for `m((T))` checks the error message. Left as is: "missing digit in
+  scale factor" reports the literal's start, like the hex-literal error.
 - [ ] 2.3 - [ ] 2.4 - [ ] 2.5 - [ ] 2.6
 - [ ] `declareRuntime` helper (with 2.3)
 - [ ] intrinsic dispatch tables (with 2.4)
