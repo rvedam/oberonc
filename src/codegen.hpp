@@ -14,7 +14,9 @@
 #include <set>
 #include <span>
 #include <string>
+#include <string_view>
 #include <memory>
+#include <optional>
 #include <stdexcept>
 #include <unordered_map>
 
@@ -192,6 +194,37 @@ class CodeGen {
     llvm::Value* genLength(const Expr& arrayArg, OberonTypePtr argTy); // i64 element count
     llvm::Value* genCallVal(const DesignatorExpr& de);                 // call as expression
     llvm::Value* genSysCallVal(const DesignatorExpr& de);              // SYSTEM function intrinsics
+
+    // ---- Intrinsic dispatch tables (codegen_gen.cpp) ----
+    using Args = std::vector<ExprPtr>;
+    // Result type of an intrinsic function, as exprType reports it.
+    enum class ResultType {
+        Integer,
+        Boolean,
+        TypeArg, // the type named by the first argument (SYSTEM.VAL)
+    };
+    // A SYSTEM function: its name, the argument count it requires (an error
+    // otherwise; nullopt: any count is accepted), its result type and the
+    // member function that generates it.
+    struct SysFunction {
+        std::string_view name;
+        std::optional<std::size_t> argCount;
+        ResultType result;
+        llvm::Value* (CodeGen::*gen)(const Args& args);
+    };
+    static std::span<const SysFunction> sysFunctions();
+    static const SysFunction* findSysFunction(std::string_view name);
+    OberonTypePtr resultType(ResultType result, const Args& args);
+    llvm::Value* sysAdr(const Args& args);
+    llvm::Value* sysSize(const Args& args);
+    llvm::Value* sysBit(const Args& args);
+    llvm::Value* sysVal(const Args& args);
+    llvm::Value* sysAdc(const Args& args);
+    llvm::Value* sysSbc(const Args& args);
+    llvm::Value* sysUml(const Args& args);
+    llvm::Value* sysCond(const Args& args);
+    llvm::Value* sysH(const Args& args);
+    llvm::Value* sysReg(const Args& args);
 
     // Returns the resolved OberonType if expr is a bare type-name designator
     // (used by SYSTEM.SIZE and SYSTEM.VAL), otherwise nullptr.

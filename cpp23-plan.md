@@ -420,6 +420,14 @@ gets automated CTests; all phases finish before kernel work.)
   built-in function table; the other 11 stay (IR per step, two indices,
   stride-2 decoding without `views::chunk`, `typeOfDesig` is the phase 3
   `std::visit` item). IR identical; ctest 190/190 in both trees.
+  SYSTEM functions table done: `SysFunction{name, argCount, result, gen}`
+  in a `static constexpr` array (`sysFunctions()`), looked up with
+  `ranges::find`, called with `std::invoke`; the count check and its message
+  in one place; `exprType` takes SYSTEM result types from the table
+  (`resultType()`). Member-function pointers rather than `std::function`
+  (decided with the user 2026-12-23): `std::function` is not `constexpr` and
+  type erasure buys nothing for one fixed signature. IR identical; ctest
+  190/190 in both trees.
 - [ ] 2.5 - [ ] 2.6
 - [x] `declareRuntime` helper (with 2.3): done 2026-12-23.
   `declareRuntime(name, ret, params)` declares `Oberon_NEW`, `Oberon_Trap`,
