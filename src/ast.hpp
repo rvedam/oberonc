@@ -1,5 +1,6 @@
 #pragma once
 #include "token.hpp"
+#include <concepts>
 #include <memory>
 #include <string>
 #include <vector>
@@ -12,6 +13,13 @@
 // Naming mirrors the grammar productions.  Every node stores its source
 // location for diagnostics.  Ownership is always unique_ptr.
 // -----------------------------------------------------------------------
+
+// An AST node: default-constructible, with a SourceLoc member `loc` that
+// records where it starts.
+template <typename T>
+concept AstNode = std::default_initializable<T> && requires(T& n) {
+    { n.loc } -> std::same_as<SourceLoc&>;
+};
 
 // ---- Forward declarations ----------------------------------------------
 struct Expr;

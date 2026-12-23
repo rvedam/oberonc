@@ -50,6 +50,13 @@ class Parser {
     [[noreturn]] void error(const std::string& msg);
     [[noreturn]] void errorExpected(const std::string& what);
 
+    // A new AST node of type T at loc.
+    template <AstNode T> [[nodiscard]] static std::unique_ptr<T> makeNode(SourceLoc loc) {
+        auto n = std::make_unique<T>();
+        n->loc = loc;
+        return n;
+    }
+
     // ---- Grammar productions ------------------------------------------
     // Lexical
     std::string parseIdent();
@@ -103,7 +110,16 @@ class Parser {
     std::optional<BinaryOp> tryAddOperator();
     std::optional<BinaryOp> tryMulOperator();
 
-    // Append additional selectors ("." ident | "[" ExpList "]" | "^") to d.
-    // Stops at "(" (left to the caller to handle as type guard or ActualParameters).
-    void parsePostSelectors(Designator& d);
+    // {selector} except the type guard: appends "." ident, "[" ExpList "]" and
+    // "^" selectors to d. Stops at "(", which the caller parses as
+    // ActualParameters and hands to foldTypeGuard.
+    void parseSelectors(Designator& d);
+
+    // Where a designator followed by "( ... )" stands. Only an assignment
+    // target may have ":=" right after a type guard.
+    enum class GuardContext { Expression, AssignTarget };
+    // True if args, just parsed after d, are really a type guard "(" qualident ")";
+    // it is then appended to d with the selectors that follow it.
+    bool foldTypeGuard(Designator& d, const std::optional<std::vector<ExprPtr>>& args,
+                       GuardContext context);
 };

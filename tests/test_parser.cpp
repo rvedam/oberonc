@@ -17,6 +17,28 @@ static void expectParseError(std::string_view src) {
 }
 
 // -----------------------------------------------------------------------
+// AstNode concept (used by Parser::makeNode)
+// -----------------------------------------------------------------------
+static_assert(AstNode<IntLitExpr>);
+static_assert(AstNode<Designator>);
+static_assert(AstNode<ProcCallStmt>);
+static_assert(AstNode<ArrayTypeExpr>);
+namespace {
+struct IntLoc { // loc is not a SourceLoc
+    int loc = 0;
+};
+struct NoDefault { // not default-constructible
+    explicit NoDefault(SourceLoc l)
+        : loc(l) {}
+    SourceLoc loc;
+};
+} // namespace
+static_assert(!AstNode<int>);
+static_assert(!AstNode<SourceLoc>); // no loc member
+static_assert(!AstNode<IntLoc>);
+static_assert(!AstNode<NoDefault>);
+
+// -----------------------------------------------------------------------
 // Minimal well-formed module
 // -----------------------------------------------------------------------
 TEST_CASE("Parser: empty module body", "[parser]") {
@@ -528,6 +550,32 @@ TEST_CASE("Parser: a line break inside a qualified type guard is allowed", "[par
     CHECK(guard->module == "N");
     CHECK(guard->qualident == "T");
     CHECK(std::holds_alternative<FieldSelector>(a->target->selectors[1]));
+}
+
+TEST_CASE("Parser: index and dereference selectors after a type guard", "[parser]") {
+    // v(T)[i, j]^.x: TypeGuard, Index, Index, Deref, Field, in a statement
+    // and in an expression.
+    auto m = parseModule("MODULE M; BEGIN v(T)[i, j]^.x := 1; a := w(T)[k]^ END M.");
+    auto* s = dynamic_cast<AssignStmt*>(m.body[0].get());
+    REQUIRE(s != nullptr);
+    auto& t = s->target->selectors;
+    REQUIRE(t.size() == 5);
+    CHECK(std::holds_alternative<TypeGuardSelector>(t[0]));
+    CHECK(std::holds_alternative<IndexSelector>(t[1]));
+    CHECK(std::holds_alternative<IndexSelector>(t[2]));
+    CHECK(std::holds_alternative<DerefSelector>(t[3]));
+    CHECK(std::holds_alternative<FieldSelector>(t[4]));
+
+    auto* a = dynamic_cast<AssignStmt*>(m.body[1].get());
+    REQUIRE(a != nullptr);
+    auto* w = dynamic_cast<DesignatorExpr*>(a->value.get());
+    REQUIRE(w != nullptr);
+    CHECK_FALSE(w->args);
+    auto& e = w->desig->selectors;
+    REQUIRE(e.size() == 3);
+    CHECK(std::holds_alternative<TypeGuardSelector>(e[0]));
+    CHECK(std::holds_alternative<IndexSelector>(e[1]));
+    CHECK(std::holds_alternative<DerefSelector>(e[2]));
 }
 
 TEST_CASE("Parser: a parenthesised type guard is a syntax error", "[parser]") {

@@ -180,6 +180,38 @@ Rules:
 (Counted with a grep on 2026-12-08; the bare runtime's ≈ 55 loops are out of
 scope.)
 
+2.2 in detail (surveyed 2026-12-22, scope widened by the user the same
+day): no loop in `parser.cpp` becomes an algorithm.
+- Kept (counts after the change; before it, the selector loop and its
+  `for` existed twice): the 21 grammar repetitions (`while (match(Comma))`,
+  `while (kind() == Ident)`, …: each step parses a production and appends
+  a node); the selector loop `while (true)` in `parseSelectors`; the 2
+  type-guard loops in `parseFactor` and `parseStatement` (several exits,
+  parsing side effects); the range-`for` that expands `a[i, j]` into one
+  `IndexSelector` per index (`ranges::transform` into a `back_inserter` is
+  longer; `append_range` is not confirmed in the Mac's libc++ 19).
+- `std::visit` was considered for the parser and rejected (2026-12-22):
+  the parser dispatches on `TokenKind`, an enum, and most decisions are
+  `match()` yes/no tests. A token variant with ~60 alternatives would add
+  machinery without changing the decisions, and LL(1) depends on one token
+  of lookahead without backtracking, not on how the dispatch is written.
+  `std::visit` belongs in the AST consumers (phase 3 items below).
+- Instead, three helpers remove the parser's real boilerplate:
+  - One selector loop: `parseDesignator` calls `parseSelectors` (formerly
+    `parsePostSelectors`, an exact copy of its loop).
+  - `makeNode<T>(loc)` for the 34 `make_unique<T>()` + `->loc = l` pairs,
+    constrained by the concept `AstNode` (`ast.hpp`: default-constructible,
+    `loc` is a `SourceLoc`) and `[[nodiscard]]`. Left out on purpose:
+    `parseProcedureDeclaration`'s `make_shared<ProcDecl>()`, the only node
+    the AST holds in a `shared_ptr`; one site does not justify a second
+    helper.
+  - `foldTypeGuard(d, args, context)` for the type-guard decision that
+    `parseFactor` and `parseStatement` each had a copy of; `context` is an
+    `enum class GuardContext { Expression, AssignTarget }`, not a `bool`.
+- Tests first: coverage showed that `[` and `^` after a type guard were
+  never parsed, so a test for `v(T)[i, j]^.x` and `w(T)[k]^` came before the
+  merge. Verify with the byte-for-byte IR comparison used for 1b.
+
 Also in 2.3 (added 2026-12-13, found while reviewing 1b), as its own
 `refactor:` commit, separate from the loop changes:
 - One `declareRuntime(name, ret, params)` helper for the runtime functions
@@ -234,6 +266,15 @@ Candidate features, to be filtered by the macOS check (open question 1):
 | `std::ranges::to` | Building containers from views (also used by phase 2) |
 | `[[assume]]` | Bare runtime only, where it measurably helps; otherwise not used |
 | `auto(x)`, `z`/`uz` literals, multidimensional `operator[]` | Where they make something clearer; not applied everywhere just because they exist |
+| `std::visit` with an "overloaded" lambda set (added 2026-12-22) | Selectors are already a `std::variant`, but codegen tests them one by one with `get_if`/`holds_alternative` (10 places, `codegen_gen.cpp`). A visit also makes the compiler report a missed selector kind. |
+
+**Separate item, to evaluate (added 2026-12-22):** make `Expr` and `Stmt`
+variants (or give them a visitor) instead of class hierarchies identified
+with `dynamic_cast` (22 in `codegen.cpp`, 51 in `codegen_gen.cpp`, 1 in
+the parser). Codegen would then fail to compile when it misses a node kind.
+It touches the AST, the parser and codegen, so it is a design change of its
+own: write a short proposal (cost, ordering against phase 3) before any
+code, and decide whether it belongs in this plan.
 
 Bare runtime: language features only (`std::unreachable` etc. need headers,
 so no).
@@ -311,7 +352,18 @@ gets automated CTests; all phases finish before kernel work.)
   `parseModule` checks the `.` without `advance()`, so nothing after it is
   lexed. The new test (7 tails, 5 of them lexer errors) failed for those 5
   before and passes after; full ctest 173/173 in both trees.
-- [ ] 2.2 - [ ] 2.3 - [ ] 2.4 - [ ] 2.5 - [ ] 2.6
+- [x] 2.2 `parser.cpp`: implemented 2026-12-22 (see "2.2 in detail"). No
+  loop became an algorithm; `parseSelectors`, `makeNode`/`AstNode` and
+  `foldTypeGuard` replace the duplicates. New tests: selectors after a type
+  guard (passed before and after) and `static_assert`s for `AstNode`.
+  Review 2026-12-22 (with nits): comments, `GuardContext`, `[[nodiscard]]`,
+  plan counts and the `ProcDecl` note fixed before the commit. The
+  IR of the 22 test and Project Oberon modules (64-bit and `--int32`, 44
+  files) is byte-for-byte identical before and after; full ctest 174/174 in
+  both trees.
+- [ ] 2.3 - [ ] 2.4 - [ ] 2.5 - [ ] 2.6
 - [ ] `declareRuntime` helper (with 2.3)
 - [ ] intrinsic dispatch tables (with 2.4)
 - [ ] phase 3 (feature list fixed after Q1)
+- [ ] phase 3: `std::visit` over selectors in codegen
+- [ ] evaluate `Expr`/`Stmt` as variants: proposal first
