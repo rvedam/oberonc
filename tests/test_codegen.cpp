@@ -608,7 +608,7 @@ BEGIN
 END ParenGuardTest.
 )");
     INFO(err);
-    CHECK_FALSE(err.empty());
+    CHECK(err.contains("unknown procedure: m"));
 }
 
 // -----------------------------------------------------------------------
