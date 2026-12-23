@@ -59,11 +59,11 @@ The project implements a **recursive-descent LL(1) parser** for the **Oberon-07*
 | `lexer.hpp/cpp` | Hand-written lexer. Produces one `Token` per `next()` call. Handles nested `(* ... *)` comments, decimal and hex integers, real literals with scale factors, string literals (`"..."` and `0DX`-style char constants). |
 | `ast.hpp` | All AST node types. Uses `std::unique_ptr` for ownership, `std::variant<FieldSelector, IndexSelector, DerefSelector, TypeGuardSelector>` for selectors. |
 | `parser.hpp/cpp` | Recursive descent parser. One `parse*()` method per grammar production. Maintains a single lookahead token (`cur_`). Throws `ParseError` on syntax errors. |
-| `main.cpp` | CLI entry point: reads a file, runs Lexer+Parser, prints a summary. |
+| `main.cpp` | CLI entry point: reads a file, runs Lexer+Parser, then `CodeGen`. Writes LLVM IR with `--emit-llvm`; otherwise writes an object file, compiles the imported user modules it finds next to the source, and links an executable with the host runtime (`link.hpp`). |
 
 ### Key design decisions
 
-**qualident vs field selector ambiguity**: Per the Oberon-07 grammar, `r.x` is parsed as `qualident(module="r", ident="x")` — a two-part qualified name with no selectors. Whether `r` refers to an imported module or a record variable is resolved in semantic analysis, not during parsing. Only `p^.x` (pointer deref then field access) produces an unambiguous `FieldSelector`.
+**qualident vs field selector ambiguity**: Per the Oberon-07 grammar, `r.x` is parsed as `qualident(module="r", ident="x")` — a two-part qualified name with no selectors. Whether `r` refers to an imported module or a record variable is resolved in semantic analysis, not during parsing. Any `.` after the qualident is a `FieldSelector`: the `.x` in `p^.x`, `a[i].x` and `v(T).x`, and the `.y` in `r.x.y`.
 
 **Type guard selector `(T)`**: The grammar allows `selector = "(" qualident ")"` inside a designator, which conflicts with `ActualParameters`. `parseDesignator` stops at `(` without consuming it. The caller (`parseFactor` / `parseStatement`) parses `( ... )` as `ActualParameters`, then decides with the one lookahead token: if the only argument is a plain qualident and the next token is `.`, `[`, `^` or `(` (in `parseStatement` also `:=`), it becomes a `TypeGuardSelector`. Otherwise it stays as arguments, so a trailing guard such as `a := v(T)` looks like a call in the AST; codegen recognises it with `typeGuardOf()`.
 

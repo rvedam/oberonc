@@ -137,7 +137,7 @@ The review confirmed a recursive-descent parser with one token of lookahead and 
 
 No change in behaviour:
 - [x] **Stale parser code**: `parseSet()` is declared in `src/parser.hpp` but never defined or called (`parseFactor` parses sets inline). In `parseDesignator`, the "peek one more" comment describes a lookahead that doesn't happen, the `dot` variable is unused, and the branch for a missing identifier fills in `d` just before `errorExpected` throws.
-- [ ] **`CLAUDE.md` parser notes**: the `main.cpp` row says it only parses and prints a summary, but it also generates code and links an executable. The qualident note says only `p^.x` gives an unambiguous `FieldSelector`; `a[i].x`, `v(T).x` and the `.y` in `r.x.y` do too.
+- [x] **`CLAUDE.md` parser notes**: the `main.cpp` row says it only parses and prints a summary, but it also generates code and links an executable. The qualident note says only `p^.x` gives an unambiguous `FieldSelector`; `a[i].x`, `v(T).x` and the `.y` in `r.x.y` do too.
 
 Changes what the compiler accepts, so each needs its own failing test first:
 - [ ] **Parenthesised type guard accepted**: `v((T)).x := 1` parses as a type guard, because `parseFactor` returns the inner expression of `( ... )` and the extra parentheses are lost. The grammar allows only `"(" qualident ")"`, so it should be a syntax error.
@@ -301,7 +301,8 @@ gets automated CTests; all phases finish before kernel work.)
   declaration removed; the qualident branch of `parseDesignator` uses
   `match(Dot)`, without the unused `dot`, the wrong comment or the dead
   assignments; a new test pins its error message (passes before and after);
-  full ctest 169/169 in both trees.
+  full ctest 169/169 in both trees. `CLAUDE.md` notes done 2026-12-22
+  (checked against `main.cpp` and `parsePostSelectors`).
 - [ ] 2.2 - [ ] 2.3 - [ ] 2.4 - [ ] 2.5 - [ ] 2.6
 - [ ] `declareRuntime` helper (with 2.3)
 - [ ] intrinsic dispatch tables (with 2.4)
