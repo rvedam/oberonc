@@ -438,6 +438,7 @@ ExprPtr Parser::parseFactor() {
         advance(); // consume '('
         ExprPtr e = parseExpression();
         expect(TokenKind::RParen);
+        e->parenthesized = true;
         return e;
     }
     case TokenKind::Tilde: {
@@ -463,7 +464,8 @@ ExprPtr Parser::parseFactor() {
             bool isTypeGuard = false;
             if (args && args->size() == 1) {
                 auto* argDE = dynamic_cast<const DesignatorExpr*>(args->at(0).get());
-                if (argDE && !argDE->args && argDE->desig->selectors.empty()) {
+                if (argDE && !argDE->parenthesized && !argDE->args &&
+                    argDE->desig->selectors.empty()) {
                     TokenKind nk = kind();
                     if (nk == TokenKind::Dot || nk == TokenKind::LBracket ||
                         nk == TokenKind::Caret || nk == TokenKind::LParen) {
@@ -633,7 +635,8 @@ StmtPtr Parser::parseStatement() {
             bool promoted = false;
             if (args && args->size() == 1) {
                 auto* argDE = dynamic_cast<const DesignatorExpr*>(args->at(0).get());
-                if (argDE && !argDE->args && argDE->desig->selectors.empty()) {
+                if (argDE && !argDE->parenthesized && !argDE->args &&
+                    argDE->desig->selectors.empty()) {
                     TokenKind nk = kind();
                     if (nk == TokenKind::Dot || nk == TokenKind::LBracket ||
                         nk == TokenKind::Caret || nk == TokenKind::LParen ||

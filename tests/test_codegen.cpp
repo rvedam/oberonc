@@ -592,6 +592,25 @@ END ExprGuardTest.
     CHECK(err.empty());
 }
 
+TEST_CASE("Type guard: a parenthesised type is not a guard", "[codegen][case]") {
+    // selector = "(" qualident ")": m((Derived)) is a call with the argument
+    // (Derived), and m is not a procedure.
+    auto err = tryCompile(R"(
+MODULE ParenGuardTest;
+  TYPE Base = RECORD END;
+       Derived = RECORD (Base) x: INTEGER END;
+  PROCEDURE Handle(VAR m: Base);
+    VAR d: Derived;
+  BEGIN
+    d := m((Derived))
+  END Handle;
+BEGIN
+END ParenGuardTest.
+)");
+    INFO(err);
+    CHECK_FALSE(err.empty());
+}
+
 // -----------------------------------------------------------------------
 // Runtime type-test helpers (__oberon_is, __oberon_ptrtag) must emit IR
 // that parses back. (Under typed-pointer LLVM 14 they needed a bitcast to

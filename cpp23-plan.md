@@ -140,7 +140,7 @@ No change in behaviour:
 - [x] **`CLAUDE.md` parser notes**: the `main.cpp` row says it only parses and prints a summary, but it also generates code and links an executable. The qualident note says only `p^.x` gives an unambiguous `FieldSelector`; `a[i].x`, `v(T).x` and the `.y` in `r.x.y` do too.
 
 Changes what the compiler accepts, so each needs its own failing test first:
-- [ ] **Parenthesised type guard accepted**: `v((T)).x := 1` parses as a type guard, because `parseFactor` returns the inner expression of `( ... )` and the extra parentheses are lost. The grammar allows only `"(" qualident ")"`, so it should be a syntax error.
+- [x] **Parenthesised type guard accepted**: `v((T)).x := 1` parses as a type guard, because `parseFactor` returns the inner expression of `( ... )` and the extra parentheses are lost. The grammar allows only `"(" qualident ")"`, so it should be a syntax error.
 - [ ] **Text after the final `.`**: `parseModule` consumes the closing `.` with `expect`, which fetches one more token. `END M. @` therefore fails with "unexpected character", while `END M. junk` is accepted. Decide whether to ignore everything after the `.` or reject any trailing token, then make both cases behave the same. **Decided 2026-12-22: ignore it, as Wirth's compiler does.** `ORP.Module` (ORP.Mod, 8.3.2020, people.inf.ethz.ch/wirth/ProjectOberon/Sources/ORP.Mod.txt) only checks `sym # ORS.period` and never calls `ORS.Get` after it, so nothing past the `.` is lexed.
 
 ---
@@ -302,7 +302,12 @@ gets automated CTests; all phases finish before kernel work.)
   `match(Dot)`, without the unused `dot`, the wrong comment or the dead
   assignments; a new test pins its error message (passes before and after);
   full ctest 169/169 in both trees. `CLAUDE.md` notes done 2026-12-22
-  (checked against `main.cpp` and `parsePostSelectors`).
+  (checked against `main.cpp` and `parsePostSelectors`). `v((T))` done
+  2026-12-22: `Expr::parenthesized`, set by `parseFactor`, stops the
+  parser's two guard foldings and codegen's `typeGuardOf()` (`a := m((T))`
+  was still a guard there). New tests: 6 parser inputs and 1 codegen case
+  failed before and pass after; `P((x))`/`F((x))` stay calls. Full ctest
+  172/172 in both trees.
 - [ ] 2.2 - [ ] 2.3 - [ ] 2.4 - [ ] 2.5 - [ ] 2.6
 - [ ] `declareRuntime` helper (with 2.3)
 - [ ] intrinsic dispatch tables (with 2.4)

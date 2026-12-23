@@ -64,6 +64,9 @@ enum class BinaryOp { Add, Sub, Mul, Div, IDiv, IMod, And, Or, Eq, Neq, Lt, Leq,
 
 struct Expr {
     SourceLoc loc;
+    // Written as "(" expression ")". The parser needs it to tell v(T), a
+    // type guard, from v((T)), a call: a type guard takes a bare qualident.
+    bool parenthesized = false;
     virtual ~Expr() = default;
 };
 

@@ -1203,7 +1203,7 @@ OberonTypePtr CodeGen::typeGuardOf(const DesignatorExpr& de) {
     if (!de.args || de.args->size() != 1)
         return nullptr;
     auto* argDE = dynamic_cast<const DesignatorExpr*>(de.args->at(0).get());
-    if (!argDE || argDE->args || !argDE->desig->selectors.empty())
+    if (!argDE || argDE->parenthesized || argDE->args || !argDE->desig->selectors.empty())
         return nullptr;
     // A procedure of that name means this really is a call.
     if (de.desig->module.empty() && llvmMod_->getFunction(modName_ + "_" + de.desig->ident))

@@ -517,6 +517,36 @@ TEST_CASE("Parser: a line break inside a qualified type guard is allowed", "[par
     CHECK(std::holds_alternative<FieldSelector>(a->target->selectors[1]));
 }
 
+TEST_CASE("Parser: a parenthesised type guard is a syntax error", "[parser]") {
+    // selector = "(" qualident ")": v((T)) is a call with the argument (T),
+    // so a selector after it does not parse.
+    for (std::string_view src : {
+             "MODULE M; BEGIN v((T)).x := 1 END M.",
+             "MODULE M; BEGIN v((T))[0] := 1 END M.",
+             "MODULE M; BEGIN v((T))^ := 1 END M.",
+             "MODULE M; BEGIN v((T)) := 1 END M.",
+             "MODULE M; BEGIN a := v((T)).x END M.",
+             "MODULE M; IMPORT N; BEGIN a := v((N.T)).x END M.",
+         }) {
+        INFO(src);
+        CHECK_THROWS_AS(parseModule(src), ParseError);
+    }
+}
+
+TEST_CASE("Parser: a parenthesised argument is still an argument", "[parser]") {
+    auto m = parseModule("MODULE M; BEGIN P((x)); a := F((x)) END M.");
+    auto* call = dynamic_cast<ProcCallStmt*>(m.body[0].get());
+    REQUIRE(call != nullptr);
+    REQUIRE(call->args);
+    CHECK(call->args->size() == 1);
+    auto* a = dynamic_cast<AssignStmt*>(m.body[1].get());
+    REQUIRE(a != nullptr);
+    auto* f = dynamic_cast<DesignatorExpr*>(a->value.get());
+    REQUIRE(f != nullptr);
+    REQUIRE(f->args);
+    CHECK(f->args->size() == 1);
+}
+
 TEST_CASE("Parser: field selector via pointer dereference p^.x", "[parser]") {
     // p^.x is unambiguous: qualident=p, DerefSelector, FieldSelector(x)
     auto m = parseModule("MODULE M; "
