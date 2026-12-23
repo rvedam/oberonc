@@ -197,6 +197,24 @@ class CodeGen {
 
     // ---- Intrinsic dispatch tables (codegen_gen.cpp) ----
     using Args = std::vector<ExprPtr>;
+    // The arguments of an intrinsic call, as its handler receives them. A
+    // type of its own, made only by the dispatchers, so that a table entry
+    // can hold only a member function written as an intrinsic handler, not
+    // any helper that happens to take an argument vector.
+    class IntrinsicArgs {
+      public:
+        explicit IntrinsicArgs(const Args& args)
+            : args_(args) {}
+        const ExprPtr& operator[](std::size_t i) const {
+            return args_[i];
+        }
+        std::size_t size() const {
+            return args_.size();
+        }
+
+      private:
+        const Args& args_;
+    };
     // Result type of an intrinsic function, as exprType reports it.
     enum class ResultType {
         Integer,
@@ -210,21 +228,36 @@ class CodeGen {
         std::string_view name;
         std::optional<std::size_t> argCount;
         ResultType result;
-        llvm::Value* (CodeGen::*gen)(const Args& args);
+        llvm::Value* (CodeGen::*gen)(IntrinsicArgs args);
+    };
+    // A SYSTEM procedure: the same without a result.
+    struct SysProcedure {
+        std::string_view name;
+        std::optional<std::size_t> argCount;
+        void (CodeGen::*gen)(IntrinsicArgs args);
     };
     static std::span<const SysFunction> sysFunctions();
     static const SysFunction* findSysFunction(std::string_view name);
+    static std::span<const SysProcedure> sysProcedures();
+    // Reports a wrong argument count of SYSTEM.name.
+    void checkSysArgCount(std::string_view name, std::optional<std::size_t> required,
+                          std::size_t given);
     OberonTypePtr resultType(ResultType result, const Args& args);
-    llvm::Value* sysAdr(const Args& args);
-    llvm::Value* sysSize(const Args& args);
-    llvm::Value* sysBit(const Args& args);
-    llvm::Value* sysVal(const Args& args);
-    llvm::Value* sysAdc(const Args& args);
-    llvm::Value* sysSbc(const Args& args);
-    llvm::Value* sysUml(const Args& args);
-    llvm::Value* sysCond(const Args& args);
-    llvm::Value* sysH(const Args& args);
-    llvm::Value* sysReg(const Args& args);
+    llvm::Value* sysAdr(IntrinsicArgs args);
+    llvm::Value* sysSize(IntrinsicArgs args);
+    llvm::Value* sysBit(IntrinsicArgs args);
+    llvm::Value* sysVal(IntrinsicArgs args);
+    llvm::Value* sysAdc(IntrinsicArgs args);
+    llvm::Value* sysSbc(IntrinsicArgs args);
+    llvm::Value* sysUml(IntrinsicArgs args);
+    llvm::Value* sysCond(IntrinsicArgs args);
+    llvm::Value* sysH(IntrinsicArgs args);
+    llvm::Value* sysReg(IntrinsicArgs args);
+    void sysGet(IntrinsicArgs args);
+    void sysPut(IntrinsicArgs args);
+    void sysCopy(IntrinsicArgs args);
+    void sysLed(IntrinsicArgs args);
+    void sysLdreg(IntrinsicArgs args);
 
     // Returns the resolved OberonType if expr is a bare type-name designator
     // (used by SYSTEM.SIZE and SYSTEM.VAL), otherwise nullptr.

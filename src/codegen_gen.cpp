@@ -7,6 +7,7 @@
 #include <llvm/IR/Intrinsics.h>
 
 #include <algorithm>
+#include <concepts>
 #include <format>
 #include <functional>
 #include <ranges>
@@ -841,6 +842,33 @@ OberonTypePtr CodeGen::tryGetTypeArg(const Expr& e) {
 // -----------------------------------------------------------------------
 // SYSTEM function intrinsics
 // -----------------------------------------------------------------------
+// A dispatch-table entry: anything with a name.
+template <typename T>
+concept NamedEntry = requires(const T& e) {
+    { e.name } -> std::convertible_to<std::string_view>;
+};
+
+// True if no two entries of the table have the same name. ranges::find
+// would silently never reach a second entry with a name already used.
+template <NamedEntry T, std::size_t N> consteval bool uniqueNames(const T (&table)[N]) {
+    for (std::size_t i = 0; i < N; ++i)
+        for (std::size_t j = i + 1; j < N; ++j)
+            if (table[i].name == table[j].name)
+                return false;
+    return true;
+}
+
+namespace {
+struct TestEntry {
+    std::string_view name;
+};
+constexpr TestEntry distinctNames[] = {{"A"}, {"B"}};
+constexpr TestEntry repeatedName[] = {{"A"}, {"B"}, {"A"}};
+static_assert(uniqueNames(distinctNames));
+static_assert(!uniqueNames(repeatedName));
+static_assert(!NamedEntry<int>);
+} // namespace
+
 std::span<const CodeGen::SysFunction> CodeGen::sysFunctions() {
     static constexpr SysFunction table[] = {
         {"ADR", 1, ResultType::Integer, &CodeGen::sysAdr},
@@ -854,6 +882,7 @@ std::span<const CodeGen::SysFunction> CodeGen::sysFunctions() {
         {"H", std::nullopt, ResultType::Integer, &CodeGen::sysH},
         {"REG", std::nullopt, ResultType::Integer, &CodeGen::sysReg},
     };
+    static_assert(uniqueNames(table));
     return table;
 }
 
@@ -870,20 +899,25 @@ static std::string argumentCount(std::size_t n) {
     return std::format("{} argument{}", count, n == 1 ? "" : "s");
 }
 
+void CodeGen::checkSysArgCount(std::string_view name, std::optional<std::size_t> required,
+                               std::size_t given) {
+    if (required && given != *required)
+        error(std::format("SYSTEM.{} requires {}", name, argumentCount(*required)));
+}
+
 llvm::Value* CodeGen::genSysCallVal(const DesignatorExpr& de) {
     const std::string& name = de.desig->ident;
     const Args& args = *de.args;
     const SysFunction* f = findSysFunction(name);
     if (!f)
         error("unknown SYSTEM function: " + name);
-    if (f->argCount && args.size() != *f->argCount)
-        error(std::format("SYSTEM.{} requires {}", name, argumentCount(*f->argCount)));
-    return std::invoke(f->gen, this, args);
+    checkSysArgCount(name, f->argCount, args.size());
+    return std::invoke(f->gen, this, IntrinsicArgs(args));
 }
 
 // ADR(v) → INTEGER  — address of variable v
 // ADR($hh hh...$) → INTEGER — address of inline byte array constant
-llvm::Value* CodeGen::sysAdr(const Args& args) {
+llvm::Value* CodeGen::sysAdr(IntrinsicArgs args) {
     auto* it = intTy();
     // Check for hex byte literal: StringLitExpr with $..$ delimiters
     if (auto* sl = dynamic_cast<const StringLitExpr*>(args[0].get())) {
@@ -927,7 +961,7 @@ llvm::Value* CodeGen::sysAdr(const Args& args) {
 }
 
 // SIZE(T) → INTEGER  — byte size of type T (compile-time constant)
-llvm::Value* CodeGen::sysSize(const Args& args) {
+llvm::Value* CodeGen::sysSize(IntrinsicArgs args) {
     auto* it = intTy();
     OberonTypePtr ot = tryGetTypeArg(*args[0]);
     if (!ot)
@@ -938,7 +972,7 @@ llvm::Value* CodeGen::sysSize(const Args& args) {
 }
 
 // BIT(a, n) → BOOLEAN  — n-th bit of the word at address a
-llvm::Value* CodeGen::sysBit(const Args& args) {
+llvm::Value* CodeGen::sysBit(IntrinsicArgs args) {
     auto* i64 = llvm::Type::getInt64Ty(ctx_);
     auto* i32 = llvm::Type::getInt32Ty(ctx_);
     auto* a = coerce(genExpr(*args[0]), i64);
@@ -951,7 +985,7 @@ llvm::Value* CodeGen::sysBit(const Args& args) {
 }
 
 // VAL(T, x) → T  — type reinterpretation (bitcast / ptr↔int cast)
-llvm::Value* CodeGen::sysVal(const Args& args) {
+llvm::Value* CodeGen::sysVal(IntrinsicArgs args) {
     OberonTypePtr targetOT = tryGetTypeArg(*args[0]);
     if (!targetOT)
         error("SYSTEM.VAL first argument must be a type name");
@@ -981,19 +1015,19 @@ llvm::Value* CodeGen::sysVal(const Args& args) {
 }
 
 // ADC(m, n) → INTEGER  — add with carry (stub: plain add on x86-64)
-llvm::Value* CodeGen::sysAdc(const Args& args) {
+llvm::Value* CodeGen::sysAdc(IntrinsicArgs args) {
     auto* it = intTy();
     return b_->CreateAdd(coerce(genExpr(*args[0]), it), coerce(genExpr(*args[1]), it), "adc");
 }
 
 // SBC(m, n) → INTEGER  — subtract with carry (stub: plain sub on x86-64)
-llvm::Value* CodeGen::sysSbc(const Args& args) {
+llvm::Value* CodeGen::sysSbc(IntrinsicArgs args) {
     auto* it = intTy();
     return b_->CreateSub(coerce(genExpr(*args[0]), it), coerce(genExpr(*args[1]), it), "sbc");
 }
 
 // UML(m, n) → INTEGER  — upper 32 bits of unsigned 64-bit product
-llvm::Value* CodeGen::sysUml(const Args& args) {
+llvm::Value* CodeGen::sysUml(IntrinsicArgs args) {
     auto* i64 = llvm::Type::getInt64Ty(ctx_);
     auto* it = intTy();
     auto* m = b_->CreateZExtOrTrunc(genExpr(*args[0]), i64);
@@ -1003,18 +1037,18 @@ llvm::Value* CodeGen::sysUml(const Args& args) {
 }
 
 // COND(n) → BOOLEAN  — condition code test (stub: FALSE on x86-64)
-llvm::Value* CodeGen::sysCond(const Args& /*args*/) {
+llvm::Value* CodeGen::sysCond(IntrinsicArgs /*args*/) {
     return llvm::ConstantInt::getFalse(ctx_);
 }
 
 // H(n) → INTEGER  — hardware register H (RISC-specific; stub 0)
-llvm::Value* CodeGen::sysH(const Args& /*args*/) {
+llvm::Value* CodeGen::sysH(IntrinsicArgs /*args*/) {
     auto* it = intTy();
     return llvm::ConstantInt::get(it, 0);
 }
 
 // REG(n) → INTEGER  — CPU register read (stub: 0 on hosted x86-64)
-llvm::Value* CodeGen::sysReg(const Args& /*args*/) {
+llvm::Value* CodeGen::sysReg(IntrinsicArgs /*args*/) {
     auto* it = intTy();
     return llvm::ConstantInt::get(it, 0);
 }
@@ -1022,69 +1056,76 @@ llvm::Value* CodeGen::sysReg(const Args& /*args*/) {
 // -----------------------------------------------------------------------
 // SYSTEM module intrinsics — proper procedures (no return value)
 // -----------------------------------------------------------------------
+std::span<const CodeGen::SysProcedure> CodeGen::sysProcedures() {
+    static constexpr SysProcedure table[] = {
+        {"GET", 2, &CodeGen::sysGet},
+        {"PUT", 2, &CodeGen::sysPut},
+        {"COPY", 3, &CodeGen::sysCopy},
+        {"LED", std::nullopt, &CodeGen::sysLed},
+        {"LDREG", std::nullopt, &CodeGen::sysLdreg},
+    };
+    static_assert(uniqueNames(table));
+    return table;
+}
+
 void CodeGen::genSysCall(const ProcCallStmt& s) {
-    auto& d = *s.desig;
-    auto& args = *s.args;
+    const std::string& name = s.desig->ident;
+    const Args& args = *s.args;
+    auto table = sysProcedures();
+    auto f = std::ranges::find(table, name, &SysProcedure::name);
+    if (f == table.end())
+        error("unknown SYSTEM procedure: " + name);
+    checkSysArgCount(name, f->argCount, args.size());
+    std::invoke(f->gen, this, IntrinsicArgs(args));
+}
+
+// GET(a, v)  —  v := mem[a]
+void CodeGen::sysGet(IntrinsicArgs args) {
     auto* i64 = llvm::Type::getInt64Ty(ctx_);
     auto* p = ptrTy();
-
-    // GET(a, v)  —  v := mem[a]
-    if (d.ident == "GET") {
-        if (args.size() != 2)
-            error("SYSTEM.GET requires two arguments");
-        auto* addr = coerce(genExpr(*args[0]), i64);
-        // Second arg must be a variable (we need its type and address)
-        auto* de2 = dynamic_cast<const DesignatorExpr*>(args[1].get());
-        if (!de2 || de2->args.has_value())
-            error("SYSTEM.GET second argument must be a variable");
-        auto [varAddr, varTy] = genAddr(*de2->desig);
-        llvm::Type* lt = toLLVM(varTy);
-        auto* ptr = b_->CreateIntToPtr(addr, p);
-        auto* val = b_->CreateLoad(lt, ptr, "get");
-        b_->CreateStore(val, varAddr);
-        return;
-    }
-
-    // PUT(a, x)  —  mem[a] := x   (the size of x's type decides the access width)
-    if (d.ident == "PUT") {
-        if (args.size() != 2)
-            error("SYSTEM.PUT requires two arguments");
-        auto* addr = coerce(genExpr(*args[0]), i64);
-        auto* val = genExpr(*args[1]);
-        if (val->getType()->isIntegerTy(1))
-            val = coerce(val, llvm::Type::getInt8Ty(ctx_)); // BOOLEAN: one byte
-        else if (val->getType()->isIntegerTy() &&
-                 val->getType()->getIntegerBitWidth() > intTy()->getBitWidth())
-            val = coerce(val, intTy()); // INTEGER: one word
-        auto* ptr = b_->CreateIntToPtr(addr, p);
-        b_->CreateStore(val, ptr);
-        return;
-    }
-
-    // COPY(src, dst, n)  —  copy n words from address src to dst
-    if (d.ident == "COPY") {
-        if (args.size() != 3)
-            error("SYSTEM.COPY requires three arguments");
-        auto* src = b_->CreateIntToPtr(coerce(genExpr(*args[0]), i64), p);
-        auto* dst = b_->CreateIntToPtr(coerce(genExpr(*args[1]), i64), p);
-        auto* nbytes = b_->CreateMul(coerce(genExpr(*args[2]), i64),
-                                     llvm::ConstantInt::get(i64, intTy()->getBitWidth() / 8));
-        b_->CreateMemCpy(dst, llvm::MaybeAlign(1), src, llvm::MaybeAlign(1), nbytes);
-        return;
-    }
-
-    // LED(n)  —  display n on LEDs (RISC-specific; no-op on x86-64)
-    if (d.ident == "LED") {
-        return;
-    }
-
-    // LDREG(n, v)  —  write CPU register (stub: no-op on hosted x86-64)
-    if (d.ident == "LDREG") {
-        return;
-    }
-
-    error("unknown SYSTEM procedure: " + d.ident);
+    auto* addr = coerce(genExpr(*args[0]), i64);
+    // Second arg must be a variable (we need its type and address)
+    auto* de2 = dynamic_cast<const DesignatorExpr*>(args[1].get());
+    if (!de2 || de2->args.has_value())
+        error("SYSTEM.GET second argument must be a variable");
+    auto [varAddr, varTy] = genAddr(*de2->desig);
+    llvm::Type* lt = toLLVM(varTy);
+    auto* ptr = b_->CreateIntToPtr(addr, p);
+    auto* val = b_->CreateLoad(lt, ptr, "get");
+    b_->CreateStore(val, varAddr);
 }
+
+// PUT(a, x)  —  mem[a] := x   (the size of x's type decides the access width)
+void CodeGen::sysPut(IntrinsicArgs args) {
+    auto* i64 = llvm::Type::getInt64Ty(ctx_);
+    auto* p = ptrTy();
+    auto* addr = coerce(genExpr(*args[0]), i64);
+    auto* val = genExpr(*args[1]);
+    if (val->getType()->isIntegerTy(1))
+        val = coerce(val, llvm::Type::getInt8Ty(ctx_)); // BOOLEAN: one byte
+    else if (val->getType()->isIntegerTy() &&
+             val->getType()->getIntegerBitWidth() > intTy()->getBitWidth())
+        val = coerce(val, intTy()); // INTEGER: one word
+    auto* ptr = b_->CreateIntToPtr(addr, p);
+    b_->CreateStore(val, ptr);
+}
+
+// COPY(src, dst, n)  —  copy n words from address src to dst
+void CodeGen::sysCopy(IntrinsicArgs args) {
+    auto* i64 = llvm::Type::getInt64Ty(ctx_);
+    auto* p = ptrTy();
+    auto* src = b_->CreateIntToPtr(coerce(genExpr(*args[0]), i64), p);
+    auto* dst = b_->CreateIntToPtr(coerce(genExpr(*args[1]), i64), p);
+    auto* nbytes = b_->CreateMul(coerce(genExpr(*args[2]), i64),
+                                 llvm::ConstantInt::get(i64, intTy()->getBitWidth() / 8));
+    b_->CreateMemCpy(dst, llvm::MaybeAlign(1), src, llvm::MaybeAlign(1), nbytes);
+}
+
+// LED(n)  —  display n on LEDs (RISC-specific; no-op on x86-64)
+void CodeGen::sysLed(IntrinsicArgs /*args*/) {}
+
+// LDREG(n, v)  —  write CPU register (stub: no-op on hosted x86-64)
+void CodeGen::sysLdreg(IntrinsicArgs /*args*/) {}
 
 // -----------------------------------------------------------------------
 // Procedure call as an expression (returns the call's value)

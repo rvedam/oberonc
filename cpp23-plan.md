@@ -284,6 +284,32 @@ main/link/sema, host runtime, bare runtime, tests.
 
 ---
 
+## Trusting the generated code (added 2026-12-23, after 2.4)
+
+Raised while reviewing the 2.4 tables, with Thompson's "Reflections on
+Trusting Trust" in mind: the SYSTEM intrinsics (`PUT`, `GET`, `COPY`, `ADR`)
+are raw memory access in a kernel without protection, so what oberonc emits
+for them must be checkable. The table safeguards (`IntrinsicArgs`, unique
+names) and the `[builtin]` tests guard against mistakes; anyone who can edit
+a table can edit a handler. Two items, each its own commit, after 2.4 so
+they do not mix with the refactor:
+
+1. **Compare the output of two host compilers** (Wheeler's diverse
+   double-compiling, in the form we can do now). CI already builds oberonc
+   with GCC 14 (Debian) and AppleClang (macOS). Each job emits the IR of the
+   22 test and Project Oberon modules, 64-bit and `--int32`, and a final job
+   requires the two sets to be identical. A difference means a
+   miscompilation or tampering in one host toolchain (or code whose output
+   depends on the host, which is a bug too). Needs a CI change, reviewed on
+   its own.
+2. **Reference IR in the repository**, like `po_desktop.png`: the
+   byte-for-byte comparison used for every phase 2 refactor becomes a CTest
+   against checked-in `.ll` files, with an `update_ir_reference` target. Any
+   change to generated code then shows up as a diff in review. Cost: the
+   reference changes with every intended codegen change.
+
+---
+
 ## Open questions
 
 None. (Answered 2026-12-08: the Mac is handled separately; the LLVM floor
@@ -428,6 +454,14 @@ gets automated CTests; all phases finish before kernel work.)
   (decided with the user 2026-12-23): `std::function` is not `constexpr` and
   type erasure buys nothing for one fixed signature. IR identical; ctest
   190/190 in both trees.
+  SYSTEM procedures table done: `SysProcedure{name, argCount, gen}`, with
+  the count check shared (`checkSysArgCount`). Both tables now take the
+  handler's arguments as `IntrinsicArgs`, a type only the dispatchers make,
+  so an entry can hold only a function written as a handler, and each table
+  has `static_assert(uniqueNames(table))` (a `consteval` check constrained
+  by the `NamedEntry` concept, itself tested by `static_assert`s). These
+  stop mistakes, not tampering: see "Trusting the generated code". IR
+  identical; ctest 190/190 in both trees.
 - [ ] 2.5 - [ ] 2.6
 - [x] `declareRuntime` helper (with 2.3): done 2026-12-23.
   `declareRuntime(name, ret, params)` declares `Oberon_NEW`, `Oberon_Trap`,
@@ -438,3 +472,5 @@ gets automated CTests; all phases finish before kernel work.)
 - [ ] phase 3 (feature list fixed after Q1)
 - [ ] phase 3: `std::visit` over selectors in codegen
 - [ ] evaluate `Expr`/`Stmt` as variants: proposal first
+- [ ] trusting the generated code: compare oberonc built by GCC and by AppleClang
+- [ ] trusting the generated code: reference IR as a CTest
