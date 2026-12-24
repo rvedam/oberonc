@@ -511,7 +511,7 @@ END TypeGuardCasePtrTest.
 }
 
 TEST_CASE("CASE type guard: a branch with several type labels is rejected", "[codegen][case]") {
-    // Oberon-07 (and Wirth's ORP) allow one type per type-CASE branch.
+    // Oberon-07 allows one type per type-CASE branch.
     // Accepting "D1, D2:" would give m one static type (D1) in the branch
     // while it might hold a D2, silently addressing D2's fields with D1's
     // layout.
@@ -679,8 +679,7 @@ TEST_CASE("Built-ins: a call with too few or too many arguments is an ordinary c
              {"EXCL(s)", "EXCL"},
              {"ASSERT()", "ASSERT"},
              {"NEW(p, p)", "NEW"},
-             // LED(n) takes one argument, in parentheses, as in Wirth's ORP
-             // (StandProc: Check(ORS.lparen, "no ("); ORB: LED has 1 parameter).
+             // LED(n) takes one argument, in parentheses.
              {"LED", "LED"},
              {"LED()", "LED"},
              {"LED(1, 2)", "LED"},

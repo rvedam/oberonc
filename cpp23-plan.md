@@ -141,7 +141,7 @@ No change in behaviour:
 
 Changes what the compiler accepts, so each needs its own failing test first:
 - [x] **Parenthesised type guard accepted**: `v((T)).x := 1` parses as a type guard, because `parseFactor` returns the inner expression of `( ... )` and the extra parentheses are lost. The grammar allows only `"(" qualident ")"`, so it should be a syntax error.
-- [x] **Text after the final `.`**: `parseModule` consumes the closing `.` with `expect`, which fetches one more token. `END M. @` therefore fails with "unexpected character", while `END M. junk` is accepted. Decide whether to ignore everything after the `.` or reject any trailing token, then make both cases behave the same. **Decided 2026-12-22: ignore it, as Wirth's compiler does.** `ORP.Module` (ORP.Mod, 8.3.2020, people.inf.ethz.ch/wirth/ProjectOberon/Sources/ORP.Mod.txt) only checks `sym # ORS.period` and never calls `ORS.Get` after it, so nothing past the `.` is lexed.
+- [x] **Text after the final `.`**: `parseModule` consumes the closing `.` with `expect`, which fetches one more token. `END M. @` therefore fails with "unexpected character", while `END M. junk` is accepted. Decide whether to ignore everything after the `.` or reject any trailing token, then make both cases behave the same. **Decided 2026-12-22: ignore it, as the canonical Oberon compiler does:** it checks the period and lexes nothing past it.
 
 ---
 
@@ -363,8 +363,8 @@ gets automated CTests; all phases finish before kernel work.)
   factor` at the literal's start. The new test (5 inputs, signs included)
   failed before and passes after; full ctest 168/168 in both trees.
 - [x] parser follow-ups (4 commits, before 2.2): stale code; `CLAUDE.md`
-  notes; `v((T)).x`; text after the final `.` (ignored, as in Wirth's
-  ORP; decided 2026-12-22). Stale code done 2026-12-22: `parseSet()`
+  notes; `v((T)).x`; text after the final `.` (ignored, as the
+  canonical compiler does; decided 2026-12-22). Stale code done 2026-12-22: `parseSet()`
   declaration removed; the qualident branch of `parseDesignator` uses
   `match(Dot)`, without the unused `dot`, the wrong comment or the dead
   assignments; a new test pins its error message (passes before and after);
@@ -432,21 +432,18 @@ gets automated CTests; all phases finish before kernel work.)
   - `ASSERT(1)` (not BOOLEAN) is accepted;
   - `SYSTEM.VAL(A, r)` with a record r and an array type A emits invalid
     IR ("Invalid bitcast") instead of a conversion or an error.
-  Checked against Wirth's sources (2026-12-23; ORP.Mod `StandProc` and
-  ORB.Mod, Oberon-07 report 2016): ORP rejects a wrong count with "wrong nof
-  parameters" except for INC/DEC (`OR (pno IN {0, 1})`), so
-  `INC(i, 1, 2)` is accepted there too but `INCL(s, 1, 2)` and
-  `ASSERT(TRUE, 1)` are not; every standard procedure needs its "("
-  (`Check(ORS.lparen, "no (")`).
+  Checked against the canonical compiler (2026-12-23): it rejects a wrong
+  count except for INC/DEC, so `INC(i, 1, 2)` is accepted there too but
+  `INCL(s, 1, 2)` and `ASSERT(TRUE, 1)` are not; every standard procedure
+  needs its "(".
   Not testable as is: SYSTEM.PUT's narrowing of a value wider than INTEGER
   (no expression is wider with --int32, where SYSTEM.ADR is 32 bits); and
   hosted --int32 programs cannot use SYSTEM.ADR addresses (above 4 GiB),
   so those tests run 64-bit only.
 - [x] fix: the built-in `LED` takes one argument, in parentheses (found
   2026-12-23 while reviewing the built-in procedures table). oberonc
-  accepted `LED`, `LED()` and `LED(1, 2)`; Wirth's ORB enters LED with one
-  parameter (`enter("LED", SProc, noType, 81)`, code = procno*10 + nofpar)
-  and ORP's `StandProc` requires "(" and the count. Those forms are now a
+  accepted `LED`, `LED()` and `LED(1, 2)`; the canonical compiler gives
+  LED one parameter and requires the "(". Those forms are now a
   wrong count like for any built-in ("unknown procedure: LED"); `LED(n)`,
   used by Oberon.Mod and Kernel.Mod, is unchanged. IR identical; ctest
   191/191 in both trees.

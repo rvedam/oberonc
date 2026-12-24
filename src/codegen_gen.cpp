@@ -1651,7 +1651,7 @@ void CodeGen::genCall(const ProcCallStmt& s) {
     }
 
     // LED(n)  —  RISC-specific display; no-op on x86-64. One argument, in
-    // parentheses, as in Wirth's ORP and ORB.
+    // parentheses.
     if (refersToUniverse(d) && d.ident == "LED" && s.args && s.args->size() == 1) {
         return;
     }
@@ -1798,8 +1798,7 @@ void CodeGen::genCase(const CaseStmt& s) {
         // CASE v OF T1: … | T2: … END — test v's dynamic type against each
         // arm's type in order; within an arm, v has that arm's type.
         // If no arm matches, nothing is executed (no trap): Project Oberon's
-        // frame handlers rely on this to ignore messages they don't handle,
-        // as with Wirth's compiler.
+        // frame handlers rely on this to ignore messages they don't handle.
         auto* cde = dynamic_cast<const DesignatorExpr*>(s.expr.get());
         if (!cde || cde->args)
             error("type CASE requires a variable");
@@ -1809,8 +1808,8 @@ void CodeGen::genCase(const CaseStmt& s) {
         for (auto& arm : s.arms) {
             if (arm.labels.empty())
                 continue;
-            // One type per CASE branch, as in Oberon-07 and Wirth's ORP:
-            // with "T1, T2:" v could hold a T2 while being treated as a T1.
+            // One type per CASE branch, as in Oberon-07: with "T1, T2:" v
+            // could hold a T2 while being treated as a T1.
             if (arm.labels.size() != 1 || arm.labels[0].hi)
                 error("type CASE branch must have exactly one type label");
             OberonTypePtr guardType = tryGetTypeArg(*arm.labels[0].lo);
