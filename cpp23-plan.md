@@ -462,6 +462,17 @@ gets automated CTests; all phases finish before kernel work.)
   by the `NamedEntry` concept, itself tested by `static_assert`s). These
   stop mistakes, not tampering: see "Trusting the generated code". IR
   identical; ctest 190/190 in both trees.
+  Built-in functions table done: `BuiltinFunction{name, minArgs, maxArgs,
+  result, gen}`; a count outside the range is not the built-in, and the call
+  goes on as an ordinary call, as before (`LEN` takes 1 or more). `exprType`
+  takes the result types from it instead of its name lists, still ignoring
+  the count (with no argument, ABS and the shifts are typed like any other
+  call, as before). New `ResultType` values `Char`, `Real` and
+  `TypeOfFirstArg`; `TypeArg` renamed `TypePassedAsFirstArg` (the first
+  argument is the type), so the two first-argument kinds differ in name,
+  not only in their comments. LSL/ASR/ROR are three one-line handlers over
+  `genShift(Shift, args)`, an enum instead of a second comparison of names.
+  IR identical; ctest 190/190 in both trees.
 - [ ] 2.5 - [ ] 2.6
 - [x] `declareRuntime` helper (with 2.3): done 2026-12-23.
   `declareRuntime(name, ret, params)` declares `Oberon_NEW`, `Oberon_Trap`,

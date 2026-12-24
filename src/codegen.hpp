@@ -219,7 +219,10 @@ class CodeGen {
     enum class ResultType {
         Integer,
         Boolean,
-        TypeArg, // the type named by the first argument (SYSTEM.VAL)
+        Char,
+        Real,
+        TypePassedAsFirstArg, // the type named by the first argument (SYSTEM.VAL)
+        TypeOfFirstArg,       // the type of the first argument (ABS, LSL, ASR, ROR)
     };
     // A SYSTEM function: its name, the argument count it requires (an error
     // otherwise; nullopt: any count is accepted), its result type and the
@@ -236,9 +239,22 @@ class CodeGen {
         std::optional<std::size_t> argCount;
         void (CodeGen::*gen)(IntrinsicArgs args);
     };
+    // A built-in function procedure: its name, the argument counts it takes
+    // (any other count is not this built-in: the call is compiled as an
+    // ordinary call), its result type and the member function that
+    // generates it.
+    struct BuiltinFunction {
+        std::string_view name;
+        std::size_t minArgs;
+        std::size_t maxArgs;
+        ResultType result;
+        llvm::Value* (CodeGen::*gen)(IntrinsicArgs args);
+    };
     static std::span<const SysFunction> sysFunctions();
     static const SysFunction* findSysFunction(std::string_view name);
     static std::span<const SysProcedure> sysProcedures();
+    static std::span<const BuiltinFunction> builtinFunctions();
+    static const BuiltinFunction* findBuiltinFunction(std::string_view name);
     // Reports a wrong argument count of SYSTEM.name.
     void checkSysArgCount(std::string_view name, std::optional<std::size_t> required,
                           std::size_t given);
@@ -253,6 +269,18 @@ class CodeGen {
     llvm::Value* sysCond(IntrinsicArgs args);
     llvm::Value* sysH(IntrinsicArgs args);
     llvm::Value* sysReg(IntrinsicArgs args);
+    llvm::Value* builtinAbs(IntrinsicArgs args);
+    llvm::Value* builtinOdd(IntrinsicArgs args);
+    llvm::Value* builtinLen(IntrinsicArgs args);
+    llvm::Value* builtinOrd(IntrinsicArgs args);
+    llvm::Value* builtinChr(IntrinsicArgs args);
+    llvm::Value* builtinFloor(IntrinsicArgs args);
+    llvm::Value* builtinFlt(IntrinsicArgs args);
+    llvm::Value* builtinLsl(IntrinsicArgs args);
+    llvm::Value* builtinAsr(IntrinsicArgs args);
+    llvm::Value* builtinRor(IntrinsicArgs args);
+    enum class Shift { Left, ArithmeticRight, Rotate };
+    llvm::Value* genShift(Shift shift, IntrinsicArgs args); // LSL, ASR, ROR
     void sysGet(IntrinsicArgs args);
     void sysPut(IntrinsicArgs args);
     void sysCopy(IntrinsicArgs args);

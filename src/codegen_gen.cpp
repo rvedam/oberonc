@@ -512,15 +512,21 @@ bool CodeGen::isSetExpr(const Expr& e) {
 
 // The type of an intrinsic function's result. A type argument that is
 // missing counts as INTEGER, as a wrong argument count is reported when
-// the call is generated.
+// the call is generated; a missing first argument has no type.
 OberonTypePtr CodeGen::resultType(ResultType result, const Args& args) {
     switch (result) {
     case ResultType::Integer:
         return typeTable_["INTEGER"];
     case ResultType::Boolean:
         return typeTable_["BOOLEAN"];
-    case ResultType::TypeArg:
+    case ResultType::Char:
+        return typeTable_["CHAR"];
+    case ResultType::Real:
+        return typeTable_["REAL"];
+    case ResultType::TypePassedAsFirstArg:
         return args.empty() ? typeTable_["INTEGER"] : tryGetTypeArg(*args.front());
+    case ResultType::TypeOfFirstArg:
+        return args.empty() ? nullptr : exprType(*args.front());
     }
     std::unreachable();
 }
@@ -575,20 +581,12 @@ OberonTypePtr CodeGen::exprType(const Expr& e) {
                 const SysFunction* f = findSysFunction(d.ident);
                 return resultType(f ? f->result : ResultType::Integer, *de->args);
             }
-            if (d.module.empty()) {
-                static const char* intFns[] = {"ORD", "LEN", "FLOOR", "ODD"};
-                for (auto* f : intFns)
-                    if (d.ident == f)
-                        return typeTable_[d.ident == "ODD" ? "BOOLEAN" : "INTEGER"];
-                if (d.ident == "CHR")
-                    return typeTable_["CHAR"];
-                if (d.ident == "FLT")
-                    return typeTable_["REAL"];
-                if ((d.ident == "ABS" || d.ident == "LSL" || d.ident == "ASR" ||
-                     d.ident == "ROR") &&
-                    !de->args->empty())
-                    return exprType(*de->args->at(0));
-            }
+            // A built-in's result type, whatever the argument count; with no
+            // argument, ABS and the shifts are typed like any other call.
+            if (d.module.empty())
+                if (const BuiltinFunction* f = findBuiltinFunction(d.ident);
+                    f && (f->result != ResultType::TypeOfFirstArg || !de->args->empty()))
+                    return resultType(f->result, *de->args);
             // Type guard used as an expression: v(T)
             if (de->args->size() == 1)
                 if (auto t = tryGetTypeArg(*de->args->at(0));
@@ -874,7 +872,7 @@ std::span<const CodeGen::SysFunction> CodeGen::sysFunctions() {
         {"ADR", 1, ResultType::Integer, &CodeGen::sysAdr},
         {"SIZE", 1, ResultType::Integer, &CodeGen::sysSize},
         {"BIT", 2, ResultType::Boolean, &CodeGen::sysBit},
-        {"VAL", 2, ResultType::TypeArg, &CodeGen::sysVal},
+        {"VAL", 2, ResultType::TypePassedAsFirstArg, &CodeGen::sysVal},
         {"ADC", 2, ResultType::Integer, &CodeGen::sysAdc},
         {"SBC", 2, ResultType::Integer, &CodeGen::sysSbc},
         {"UML", 2, ResultType::Integer, &CodeGen::sysUml},
@@ -1130,6 +1128,133 @@ void CodeGen::sysLdreg(IntrinsicArgs /*args*/) {}
 // -----------------------------------------------------------------------
 // Procedure call as an expression (returns the call's value)
 // -----------------------------------------------------------------------
+// -----------------------------------------------------------------------
+// Built-in function procedures
+// -----------------------------------------------------------------------
+std::span<const CodeGen::BuiltinFunction> CodeGen::builtinFunctions() {
+    constexpr std::size_t any = std::numeric_limits<std::size_t>::max();
+    static constexpr BuiltinFunction table[] = {
+        {"ABS", 1, 1, ResultType::TypeOfFirstArg, &CodeGen::builtinAbs},
+        {"ODD", 1, 1, ResultType::Boolean, &CodeGen::builtinOdd},
+        // LEN(a, n) is accepted and n ignored (pinned by the [builtin] tests).
+        {"LEN", 1, any, ResultType::Integer, &CodeGen::builtinLen},
+        {"ORD", 1, 1, ResultType::Integer, &CodeGen::builtinOrd},
+        {"CHR", 1, 1, ResultType::Char, &CodeGen::builtinChr},
+        {"FLOOR", 1, 1, ResultType::Integer, &CodeGen::builtinFloor},
+        {"FLT", 1, 1, ResultType::Real, &CodeGen::builtinFlt},
+        {"LSL", 2, 2, ResultType::TypeOfFirstArg, &CodeGen::builtinLsl},
+        {"ASR", 2, 2, ResultType::TypeOfFirstArg, &CodeGen::builtinAsr},
+        {"ROR", 2, 2, ResultType::TypeOfFirstArg, &CodeGen::builtinRor},
+    };
+    static_assert(uniqueNames(table));
+    return table;
+}
+
+const CodeGen::BuiltinFunction* CodeGen::findBuiltinFunction(std::string_view name) {
+    auto table = builtinFunctions();
+    auto f = std::ranges::find(table, name, &BuiltinFunction::name);
+    return f != table.end() ? &*f : nullptr;
+}
+
+// ABS(x) — absolute value (integer or real)
+llvm::Value* CodeGen::builtinAbs(IntrinsicArgs args) {
+    auto* it = intTy();
+    auto* v = genExpr(*args[0]);
+    if (v->getType()->isFloatingPointTy()) {
+        auto* fn =
+            llvm::Intrinsic::getDeclaration(llvmMod_.get(), llvm::Intrinsic::fabs, {v->getType()});
+        return b_->CreateCall(fn, {v});
+    }
+    auto* vi = coerce(v, it);
+    auto* fn = llvm::Intrinsic::getDeclaration(llvmMod_.get(), llvm::Intrinsic::abs, {it});
+    return b_->CreateCall(fn, {vi, llvm::ConstantInt::getFalse(ctx_)});
+}
+
+// ODD(x) — x MOD 2 # 0
+llvm::Value* CodeGen::builtinOdd(IntrinsicArgs args) {
+    auto* it = intTy();
+    auto* v = coerce(genExpr(*args[0]), it);
+    auto* bit = b_->CreateAnd(v, llvm::ConstantInt::get(it, 1));
+    return b_->CreateICmpNE(bit, llvm::ConstantInt::get(it, 0));
+}
+
+// LEN(a) — array length (compile-time for fixed arrays, runtime for open arrays)
+llvm::Value* CodeGen::builtinLen(IntrinsicArgs args) {
+    auto* it = intTy();
+    if (auto* de0 = dynamic_cast<const DesignatorExpr*>(args[0].get())) {
+        if (!de0->args) {
+            auto ty = typeOfDesig(*de0->desig);
+            if (ty && (ty->kind == TypeKind::Array || ty->kind == TypeKind::String))
+                return coerce(genLength(*args[0], ty), it);
+        }
+    }
+    error("LEN: argument must be an array variable");
+}
+
+// ORD(c) — ordinal of CHAR, BOOLEAN, SET, REAL, or pointer (ptrtoint)
+llvm::Value* CodeGen::builtinOrd(IntrinsicArgs args) {
+    auto* it = intTy();
+    auto* v = genExpr(*args[0]);
+    if (v->getType()->isFloatingPointTy()) // the REAL's bit pattern
+        return coerce(
+            b_->CreateBitCast(
+                v, llvm::Type::getIntNTy(ctx_, v->getType()->getPrimitiveSizeInBits()), "ord"),
+            it);
+    if (v->getType()->isPointerTy())
+        return b_->CreatePtrToInt(v, it, "ord");
+    return coerce(v, it);
+}
+
+// CHR(x) — CHAR from integer
+llvm::Value* CodeGen::builtinChr(IntrinsicArgs args) {
+    return coerce(genExpr(*args[0]), llvm::Type::getInt8Ty(ctx_));
+}
+
+// FLOOR(x) — floor of REAL, result INTEGER
+llvm::Value* CodeGen::builtinFloor(IntrinsicArgs args) {
+    auto* it = intTy();
+    auto* v = coerce(genExpr(*args[0]), realTy());
+    auto* fn =
+        llvm::Intrinsic::getDeclaration(llvmMod_.get(), llvm::Intrinsic::floor, {v->getType()});
+    return b_->CreateFPToSI(b_->CreateCall(fn, {v}), it);
+}
+
+// FLT(x) — REAL from integer
+llvm::Value* CodeGen::builtinFlt(IntrinsicArgs args) {
+    auto* it = intTy();
+    return b_->CreateSIToFP(coerce(genExpr(*args[0]), it), realTy());
+}
+
+// LSL / ASR / ROR operate on a full INTEGER word. The shift count is
+// taken modulo the word size, as on RISC5 (so ASR(x, -k) shifts by W-k).
+llvm::Value* CodeGen::genShift(Shift shift, IntrinsicArgs args) {
+    auto* it = intTy();
+    unsigned W = it->getBitWidth();
+    auto* x = coerce(genExpr(*args[0]), it);
+    auto* n = b_->CreateAnd(coerce(genExpr(*args[1]), it), llvm::ConstantInt::get(it, W - 1));
+    switch (shift) {
+    case Shift::Left:
+        return b_->CreateShl(x, n);
+    case Shift::ArithmeticRight:
+        return b_->CreateAShr(x, n);
+    case Shift::Rotate: {
+        auto* fn = llvm::Intrinsic::getDeclaration(llvmMod_.get(), llvm::Intrinsic::fshr, {it});
+        return b_->CreateCall(fn, {x, x, n});
+    }
+    }
+    std::unreachable();
+}
+
+llvm::Value* CodeGen::builtinLsl(IntrinsicArgs args) {
+    return genShift(Shift::Left, args);
+}
+llvm::Value* CodeGen::builtinAsr(IntrinsicArgs args) {
+    return genShift(Shift::ArithmeticRight, args);
+}
+llvm::Value* CodeGen::builtinRor(IntrinsicArgs args) {
+    return genShift(Shift::Rotate, args);
+}
+
 llvm::Value* CodeGen::genCallVal(const DesignatorExpr& de) {
     auto& d = *de.desig;
 
@@ -1138,88 +1263,10 @@ llvm::Value* CodeGen::genCallVal(const DesignatorExpr& de) {
         return genSysCallVal(de);
 
     // Built-in function procedures
-    if (d.module.empty() && de.args) {
-        auto& args = *de.args;
-        auto* it = intTy();
-        unsigned W = it->getBitWidth();
-
-        // ABS(x) — absolute value (integer or real)
-        if (d.ident == "ABS" && args.size() == 1) {
-            auto* v = genExpr(*args[0]);
-            if (v->getType()->isFloatingPointTy()) {
-                auto* fn = llvm::Intrinsic::getDeclaration(llvmMod_.get(), llvm::Intrinsic::fabs,
-                                                           {v->getType()});
-                return b_->CreateCall(fn, {v});
-            }
-            auto* vi = coerce(v, it);
-            auto* fn = llvm::Intrinsic::getDeclaration(llvmMod_.get(), llvm::Intrinsic::abs, {it});
-            return b_->CreateCall(fn, {vi, llvm::ConstantInt::getFalse(ctx_)});
-        }
-
-        // ODD(x) — x MOD 2 # 0
-        if (d.ident == "ODD" && args.size() == 1) {
-            auto* v = coerce(genExpr(*args[0]), it);
-            auto* bit = b_->CreateAnd(v, llvm::ConstantInt::get(it, 1));
-            return b_->CreateICmpNE(bit, llvm::ConstantInt::get(it, 0));
-        }
-
-        // LEN(a) — array length (compile-time for fixed arrays, runtime for open arrays)
-        if (d.ident == "LEN" && !args.empty()) {
-            if (auto* de0 = dynamic_cast<const DesignatorExpr*>(args[0].get())) {
-                if (!de0->args) {
-                    auto ty = typeOfDesig(*de0->desig);
-                    if (ty && (ty->kind == TypeKind::Array || ty->kind == TypeKind::String))
-                        return coerce(genLength(*args[0], ty), it);
-                }
-            }
-            error("LEN: argument must be an array variable");
-        }
-
-        // ORD(c) — ordinal of CHAR, BOOLEAN, SET, REAL, or pointer (ptrtoint)
-        if (d.ident == "ORD" && args.size() == 1) {
-            auto* v = genExpr(*args[0]);
-            if (v->getType()->isFloatingPointTy()) // the REAL's bit pattern
-                return coerce(
-                    b_->CreateBitCast(
-                        v, llvm::Type::getIntNTy(ctx_, v->getType()->getPrimitiveSizeInBits()),
-                        "ord"),
-                    it);
-            if (v->getType()->isPointerTy())
-                return b_->CreatePtrToInt(v, it, "ord");
-            return coerce(v, it);
-        }
-
-        // CHR(x) — CHAR from integer
-        if (d.ident == "CHR" && args.size() == 1)
-            return coerce(genExpr(*args[0]), llvm::Type::getInt8Ty(ctx_));
-
-        // FLOOR(x) — floor of REAL, result INTEGER
-        if (d.ident == "FLOOR" && args.size() == 1) {
-            auto* v = coerce(genExpr(*args[0]), realTy());
-            auto* fn = llvm::Intrinsic::getDeclaration(llvmMod_.get(), llvm::Intrinsic::floor,
-                                                       {v->getType()});
-            return b_->CreateFPToSI(b_->CreateCall(fn, {v}), it);
-        }
-
-        // FLT(x) — REAL from integer
-        if (d.ident == "FLT" && args.size() == 1)
-            return b_->CreateSIToFP(coerce(genExpr(*args[0]), it), realTy());
-
-        // LSL / ASR / ROR operate on a full INTEGER word. The shift count is
-        // taken modulo the word size, as on RISC5 (so ASR(x, -k) shifts by W-k).
-        bool isShift = d.ident == "LSL" || d.ident == "ASR" || d.ident == "ROR";
-        if (isShift && args.size() == 2) {
-            auto* x = coerce(genExpr(*args[0]), it);
-            auto* n =
-                b_->CreateAnd(coerce(genExpr(*args[1]), it), llvm::ConstantInt::get(it, W - 1));
-            if (d.ident == "LSL")
-                return b_->CreateShl(x, n);
-            if (d.ident == "ASR")
-                return b_->CreateAShr(x, n);
-            auto* fn = llvm::Intrinsic::getDeclaration(llvmMod_.get(), llvm::Intrinsic::fshr, {it});
-            return b_->CreateCall(fn, {x, x, n});
-        }
-    }
+    if (d.module.empty() && de.args)
+        if (const BuiltinFunction* f = findBuiltinFunction(d.ident);
+            f && de.args->size() >= f->minArgs && de.args->size() <= f->maxArgs)
+            return std::invoke(f->gen, this, IntrinsicArgs(*de.args));
 
     // Type guard in expression position: v(T) or v.field(T) where T is a type.
     // The parser can't distinguish this from a call when ) is followed by END/ELSE/etc.
