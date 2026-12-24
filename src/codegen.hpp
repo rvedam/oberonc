@@ -99,6 +99,10 @@ class CodeGen {
         bool isConst = false;
         bool isVar = false;            // VAR param – llvmVal is already a ptr
         llvm::Value* tagVal = nullptr; // VAR record param: hidden dynamic type tag
+        // False for a procedure until its heading is generated: declareProcs
+        // enters a level's procedures before any body, but a declaration's
+        // scope starts at the declaration (see refersToUniverse).
+        bool reached = true;
     };
     using Scope = std::unordered_map<std::string, Symbol>;
     std::vector<Scope> scopes_;
@@ -330,6 +334,12 @@ class CodeGen {
         scopes_.back()[n] = std::move(s);
     }
     Symbol* lookupSym(const std::string& n);
+    // True if d is unqualified and no declaration reached so far in an
+    // enclosing scope has its name, so that it can only name a predeclared
+    // identifier such as a built-in. A module's own procedure named NEW or
+    // LEN shadows the built-in from its heading on; a body above it still
+    // gets the built-in.
+    bool refersToUniverse(const Designator& d);
 
     llvm::AllocaInst* createEntryAlloca(llvm::Function* fn, llvm::Type* t, const std::string& name);
     llvm::Value* coerce(llvm::Value* v, llvm::Type* targetTy);

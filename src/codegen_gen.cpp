@@ -583,7 +583,7 @@ OberonTypePtr CodeGen::exprType(const Expr& e) {
             }
             // A built-in's result type, whatever the argument count; with no
             // argument, ABS and the shifts are typed like any other call.
-            if (d.module.empty())
+            if (refersToUniverse(d))
                 if (const BuiltinFunction* f = findBuiltinFunction(d.ident);
                     f && (f->result != ResultType::TypeOfFirstArg || !de->args->empty()))
                     return resultType(f->result, *de->args);
@@ -1263,7 +1263,7 @@ llvm::Value* CodeGen::genCallVal(const DesignatorExpr& de) {
         return genSysCallVal(de);
 
     // Built-in function procedures
-    if (d.module.empty() && de.args)
+    if (refersToUniverse(d) && de.args)
         if (const BuiltinFunction* f = findBuiltinFunction(d.ident);
             f && de.args->size() >= f->minArgs && de.args->size() <= f->maxArgs)
             return std::invoke(f->gen, this, IntrinsicArgs(*de.args));
@@ -1578,7 +1578,7 @@ void CodeGen::genCall(const ProcCallStmt& s) {
     }
 
     // INC(v) / INC(v, n)  —  v := v + 1  or  v := v + n
-    if (d.module.empty() && d.ident == "INC" && s.args && !s.args->empty()) {
+    if (refersToUniverse(d) && d.ident == "INC" && s.args && !s.args->empty()) {
         auto* de0 = dynamic_cast<const DesignatorExpr*>(s.args->at(0).get());
         if (!de0 || de0->args.has_value())
             error("INC: first argument must be a variable");
@@ -1592,7 +1592,7 @@ void CodeGen::genCall(const ProcCallStmt& s) {
     }
 
     // DEC(v) / DEC(v, n)  —  v := v - 1  or  v := v - n
-    if (d.module.empty() && d.ident == "DEC" && s.args && !s.args->empty()) {
+    if (refersToUniverse(d) && d.ident == "DEC" && s.args && !s.args->empty()) {
         auto* de0 = dynamic_cast<const DesignatorExpr*>(s.args->at(0).get());
         if (!de0 || de0->args.has_value())
             error("DEC: first argument must be a variable");
@@ -1606,7 +1606,7 @@ void CodeGen::genCall(const ProcCallStmt& s) {
     }
 
     // INCL(s, e)  —  s := s + {e}   (set bit e in the SET variable s)
-    if (d.module.empty() && d.ident == "INCL" && s.args && s.args->size() >= 2) {
+    if (refersToUniverse(d) && d.ident == "INCL" && s.args && s.args->size() >= 2) {
         auto* de0 = dynamic_cast<const DesignatorExpr*>(s.args->at(0).get());
         if (!de0 || de0->args.has_value())
             error("INCL: first argument must be a SET variable");
@@ -1620,7 +1620,7 @@ void CodeGen::genCall(const ProcCallStmt& s) {
     }
 
     // EXCL(s, e)  —  s := s - {e}   (clear bit e in the SET variable s)
-    if (d.module.empty() && d.ident == "EXCL" && s.args && s.args->size() >= 2) {
+    if (refersToUniverse(d) && d.ident == "EXCL" && s.args && s.args->size() >= 2) {
         auto* de0 = dynamic_cast<const DesignatorExpr*>(s.args->at(0).get());
         if (!de0 || de0->args.has_value())
             error("EXCL: first argument must be a SET variable");
@@ -1634,7 +1634,7 @@ void CodeGen::genCall(const ProcCallStmt& s) {
     }
 
     // ASSERT(cond)  —  halt if condition is false
-    if (d.module.empty() && d.ident == "ASSERT" && s.args && !s.args->empty()) {
+    if (refersToUniverse(d) && d.ident == "ASSERT" && s.args && !s.args->empty()) {
         auto* cond = genExpr(*s.args->at(0));
         if (!cond->getType()->isIntegerTy(1))
             cond = b_->CreateICmpNE(cond, llvm::Constant::getNullValue(cond->getType()));
@@ -1652,12 +1652,12 @@ void CodeGen::genCall(const ProcCallStmt& s) {
 
     // LED(n)  —  RISC-specific display; no-op on x86-64. One argument, in
     // parentheses, as in Wirth's ORP and ORB.
-    if (d.module.empty() && d.ident == "LED" && s.args && s.args->size() == 1) {
+    if (refersToUniverse(d) && d.ident == "LED" && s.args && s.args->size() == 1) {
         return;
     }
 
     // NEW(p)  –  built-in procedure
-    if (d.module.empty() && d.ident == "NEW" && s.args && s.args->size() == 1) {
+    if (refersToUniverse(d) && d.ident == "NEW" && s.args && s.args->size() == 1) {
         auto* argDE = dynamic_cast<const DesignatorExpr*>(s.args->at(0).get());
         if (!argDE || argDE->args)
             error("NEW requires a simple pointer variable");

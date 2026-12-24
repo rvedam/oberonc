@@ -91,6 +91,13 @@ void CodeGen::writeObject(const std::string& path) {
 // -----------------------------------------------------------------------
 // Symbol-table helpers
 // -----------------------------------------------------------------------
+bool CodeGen::refersToUniverse(const Designator& d) {
+    return d.module.empty() && std::ranges::none_of(scopes_, [&](const Scope& scope) {
+               auto it = scope.find(d.ident);
+               return it != scope.end() && it->second.reached;
+           });
+}
+
 CodeGen::Symbol* CodeGen::lookupSym(const std::string& name) {
     for (auto& scope : scopes_ | std::views::reverse) {
         auto it = scope.find(name);
@@ -995,6 +1002,7 @@ void CodeGen::declareProcs(const std::vector<std::shared_ptr<ProcDecl>>& procs) 
             sym.type = procTy;
             sym.llvmVal = fn;
             sym.isConst = true;
+            sym.reached = false; // until genProc reaches its heading
             addSym(pd->name, std::move(sym));
         }
     }
@@ -1008,6 +1016,9 @@ void CodeGen::genProc(const ProcDecl& pd) {
     auto* fn = llvmMod_->getFunction(fname);
     if (!fn)
         error("procedure not forward-declared: " + pd.name);
+    // From its heading on, the procedure's name shadows a built-in.
+    if (auto* sym = lookupSym(pd.name); sym && sym->llvmVal == fn)
+        sym->reached = true;
 
     curFunc_ = fn;
     auto* entry = llvm::BasicBlock::Create(ctx_, "entry", fn);

@@ -489,6 +489,24 @@ END T.)";
     CHECK(run(src, false) == "addr same field0 0\n");
 }
 
+TEST_CASE("Run: a module's own procedure shadows the built-in of that name", "[run][builtin]") {
+    // A declaration shadows the built-in from where it is declared, so P,
+    // above ABS, still gets the built-in. Same argument counts as the
+    // built-ins (ABS, INC, ODD) and another (LEN).
+    const char* src = R"(MODULE T; IMPORT Out;
+VAR i: INTEGER;
+PROCEDURE P(x: INTEGER): INTEGER; BEGIN RETURN ABS(x) END P;
+PROCEDURE ABS(x: INTEGER): INTEGER; BEGIN RETURN 42 END ABS;
+PROCEDURE INC(VAR x: INTEGER); BEGIN x := x + 10 END INC;
+PROCEDURE ODD(x: INTEGER): INTEGER; BEGIN RETURN x * 2 END ODD;
+PROCEDURE LEN(a, b: INTEGER): INTEGER; BEGIN RETURN a + b END LEN;
+BEGIN Out.Int(P(-3), 0); Out.Int(ABS(-3), 3); i := 1; INC(i); Out.Int(i, 3);
+  Out.Int(ODD(3) + 1, 2); Out.Int(LEN(2, 3), 2); Out.Ln
+END T.)";
+    for (bool w : {false, true})
+        CHECK(run(src, w) == "3 42 11 7 5\n");
+}
+
 TEST_CASE("Run: ABS of INTEGER and REAL", "[run][builtin]") {
     const char* src = R"(MODULE T; IMPORT Out;
 VAR i: INTEGER; r: REAL;
