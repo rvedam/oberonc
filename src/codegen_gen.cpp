@@ -1650,8 +1650,9 @@ void CodeGen::genCall(const ProcCallStmt& s) {
         return;
     }
 
-    // LED(n)  —  RISC-specific display; no-op on x86-64
-    if (d.module.empty() && d.ident == "LED") {
+    // LED(n)  —  RISC-specific display; no-op on x86-64. One argument, in
+    // parentheses, as in Wirth's ORP and ORB.
+    if (d.module.empty() && d.ident == "LED" && s.args && s.args->size() == 1) {
         return;
     }
 

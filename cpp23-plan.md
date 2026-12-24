@@ -432,10 +432,24 @@ gets automated CTests; all phases finish before kernel work.)
   - `ASSERT(1)` (not BOOLEAN) is accepted;
   - `SYSTEM.VAL(A, r)` with a record r and an array type A emits invalid
     IR ("Invalid bitcast") instead of a conversion or an error.
+  Checked against Wirth's sources (2026-12-23; ORP.Mod `StandProc` and
+  ORB.Mod, Oberon-07 report 2016): ORP rejects a wrong count with "wrong nof
+  parameters" except for INC/DEC (`OR (pno IN {0, 1})`), so
+  `INC(i, 1, 2)` is accepted there too but `INCL(s, 1, 2)` and
+  `ASSERT(TRUE, 1)` are not; every standard procedure needs its "("
+  (`Check(ORS.lparen, "no (")`).
   Not testable as is: SYSTEM.PUT's narrowing of a value wider than INTEGER
   (no expression is wider with --int32, where SYSTEM.ADR is 32 bits); and
   hosted --int32 programs cannot use SYSTEM.ADR addresses (above 4 GiB),
   so those tests run 64-bit only.
+- [x] fix: the built-in `LED` takes one argument, in parentheses (found
+  2026-12-23 while reviewing the built-in procedures table). oberonc
+  accepted `LED`, `LED()` and `LED(1, 2)`; Wirth's ORB enters LED with one
+  parameter (`enter("LED", SProc, noType, 81)`, code = procno*10 + nofpar)
+  and ORP's `StandProc` requires "(" and the count. Those forms are now a
+  wrong count like for any built-in ("unknown procedure: LED"); `LED(n)`,
+  used by Oberon.Mod and Kernel.Mod, is unchanged. IR identical; ctest
+  191/191 in both trees.
 - [ ] 2.4 `codegen_gen.cpp` (5 commits planned 2026-12-23: loops, then dispatch
   tables for SYSTEM functions, SYSTEM procedures, built-in functions with
   their result types, built-in procedures). Loops done: of 15, `genAddr`

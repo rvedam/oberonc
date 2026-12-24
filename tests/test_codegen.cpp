@@ -679,10 +679,20 @@ TEST_CASE("Built-ins: a call with too few or too many arguments is an ordinary c
              {"EXCL(s)", "EXCL"},
              {"ASSERT()", "ASSERT"},
              {"NEW(p, p)", "NEW"},
+             // LED(n) takes one argument, in parentheses, as in Wirth's ORP
+             // (StandProc: Check(ORS.lparen, "no ("); ORB: LED has 1 parameter).
+             {"LED", "LED"},
+             {"LED()", "LED"},
+             {"LED(1, 2)", "LED"},
          }) {
         INFO(stmt);
         CHECK(tryCompile(inModule(stmt)) == std::format("codegen: unknown procedure: {}", name));
     }
+}
+
+TEST_CASE("Built-ins: LED(n) compiles", "[codegen][builtin]") {
+    // A no-op on the hosted and bare-metal targets; Oberon.Mod and Kernel.Mod call it.
+    CHECK(tryCompileVerify(inModule("LED(21H)")).empty());
 }
 
 TEST_CASE("Built-ins: extra arguments that are accepted and ignored", "[codegen][builtin]") {
