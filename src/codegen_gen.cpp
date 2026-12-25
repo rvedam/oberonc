@@ -876,9 +876,9 @@ std::span<const CodeGen::SysFunction> CodeGen::sysFunctions() {
         {"ADC", 2, ResultType::Integer, &CodeGen::sysAdc},
         {"SBC", 2, ResultType::Integer, &CodeGen::sysSbc},
         {"UML", 2, ResultType::Integer, &CodeGen::sysUml},
-        {"COND", std::nullopt, ResultType::Boolean, &CodeGen::sysCond},
-        {"H", std::nullopt, ResultType::Integer, &CodeGen::sysH},
-        {"REG", std::nullopt, ResultType::Integer, &CodeGen::sysReg},
+        {"COND", 1, ResultType::Boolean, &CodeGen::sysCond},
+        {"H", 1, ResultType::Integer, &CodeGen::sysH},
+        {"REG", 1, ResultType::Integer, &CodeGen::sysReg},
     };
     static_assert(uniqueNames(table));
     return table;
@@ -890,17 +890,19 @@ const CodeGen::SysFunction* CodeGen::findSysFunction(std::string_view name) {
     return f != table.end() ? &*f : nullptr;
 }
 
-// "one argument", "two arguments", ...
-static std::string argumentCount(std::size_t n) {
-    static constexpr std::string_view words[] = {"no", "one", "two", "three"};
-    std::string count = n < std::size(words) ? std::string(words[n]) : std::to_string(n);
-    return std::format("{} argument{}", count, n == 1 ? "" : "s");
+// "X requires 2 arguments", "X requires at least 1 argument". A count is
+// either exact (min == max) or has no upper limit (max == anyCount).
+void CodeGen::checkArgCount(std::string_view name, std::size_t min, std::size_t max,
+                            std::size_t given) {
+    if (given >= min && given <= max)
+        return;
+    std::string_view atLeast = max == anyCount ? "at least " : "";
+    error(std::format("{} requires {}{} argument{}", name, atLeast, min, min == 1 ? "" : "s"));
 }
 
-void CodeGen::checkSysArgCount(std::string_view name, std::optional<std::size_t> required,
-                               std::size_t given) {
-    if (required && given != *required)
-        error(std::format("SYSTEM.{} requires {}", name, argumentCount(*required)));
+void CodeGen::requireConstant(std::string_view name, const Expr& arg) {
+    if (!llvm::isa<llvm::ConstantInt>(genExpr(arg)))
+        error(std::format("{} argument must be a constant", name));
 }
 
 llvm::Value* CodeGen::genSysCallVal(const DesignatorExpr& de) {
@@ -909,7 +911,7 @@ llvm::Value* CodeGen::genSysCallVal(const DesignatorExpr& de) {
     const SysFunction* f = findSysFunction(name);
     if (!f)
         error("unknown SYSTEM function: " + name);
-    checkSysArgCount(name, f->argCount, args.size());
+    checkArgCount("SYSTEM." + name, f->argCount, f->argCount, args.size());
     return std::invoke(f->gen, this, IntrinsicArgs(args));
 }
 
@@ -1035,18 +1037,21 @@ llvm::Value* CodeGen::sysUml(IntrinsicArgs args) {
 }
 
 // COND(n) → BOOLEAN  — condition code test (stub: FALSE on x86-64)
-llvm::Value* CodeGen::sysCond(IntrinsicArgs /*args*/) {
+llvm::Value* CodeGen::sysCond(IntrinsicArgs args) {
+    requireConstant("SYSTEM.COND", *args[0]);
     return llvm::ConstantInt::getFalse(ctx_);
 }
 
 // H(n) → INTEGER  — hardware register H (RISC-specific; stub 0)
-llvm::Value* CodeGen::sysH(IntrinsicArgs /*args*/) {
+llvm::Value* CodeGen::sysH(IntrinsicArgs args) {
+    requireConstant("SYSTEM.H", *args[0]);
     auto* it = intTy();
     return llvm::ConstantInt::get(it, 0);
 }
 
 // REG(n) → INTEGER  — CPU register read (stub: 0 on hosted x86-64)
-llvm::Value* CodeGen::sysReg(IntrinsicArgs /*args*/) {
+llvm::Value* CodeGen::sysReg(IntrinsicArgs args) {
+    requireConstant("SYSTEM.REG", *args[0]);
     auto* it = intTy();
     return llvm::ConstantInt::get(it, 0);
 }
@@ -1056,11 +1061,9 @@ llvm::Value* CodeGen::sysReg(IntrinsicArgs /*args*/) {
 // -----------------------------------------------------------------------
 std::span<const CodeGen::SysProcedure> CodeGen::sysProcedures() {
     static constexpr SysProcedure table[] = {
-        {"GET", 2, &CodeGen::sysGet},
-        {"PUT", 2, &CodeGen::sysPut},
-        {"COPY", 3, &CodeGen::sysCopy},
-        {"LED", std::nullopt, &CodeGen::sysLed},
-        {"LDREG", std::nullopt, &CodeGen::sysLdreg},
+        {"GET", 2, &CodeGen::sysGet},     {"PUT", 2, &CodeGen::sysPut},
+        {"COPY", 3, &CodeGen::sysCopy},   {"LED", 1, &CodeGen::sysLed},
+        {"LDREG", 2, &CodeGen::sysLdreg},
     };
     static_assert(uniqueNames(table));
     return table;
@@ -1073,7 +1076,7 @@ void CodeGen::genSysCall(const ProcCallStmt& s) {
     auto f = std::ranges::find(table, name, &SysProcedure::name);
     if (f == table.end())
         error("unknown SYSTEM procedure: " + name);
-    checkSysArgCount(name, f->argCount, args.size());
+    checkArgCount("SYSTEM." + name, f->argCount, f->argCount, args.size());
     std::invoke(f->gen, this, IntrinsicArgs(args));
 }
 
@@ -1132,12 +1135,10 @@ void CodeGen::sysLdreg(IntrinsicArgs /*args*/) {}
 // Built-in function procedures
 // -----------------------------------------------------------------------
 std::span<const CodeGen::BuiltinFunction> CodeGen::builtinFunctions() {
-    constexpr std::size_t any = std::numeric_limits<std::size_t>::max();
     static constexpr BuiltinFunction table[] = {
         {"ABS", 1, 1, ResultType::TypeOfFirstArg, &CodeGen::builtinAbs},
         {"ODD", 1, 1, ResultType::Boolean, &CodeGen::builtinOdd},
-        // LEN(a, n) is accepted and n ignored (pinned by the [builtin] tests).
-        {"LEN", 1, any, ResultType::Integer, &CodeGen::builtinLen},
+        {"LEN", 1, 1, ResultType::Integer, &CodeGen::builtinLen},
         {"ORD", 1, 1, ResultType::Integer, &CodeGen::builtinOrd},
         {"CHR", 1, 1, ResultType::Char, &CodeGen::builtinChr},
         {"FLOOR", 1, 1, ResultType::Integer, &CodeGen::builtinFloor},
@@ -1264,9 +1265,10 @@ llvm::Value* CodeGen::genCallVal(const DesignatorExpr& de) {
 
     // Built-in function procedures
     if (refersToUniverse(d) && de.args)
-        if (const BuiltinFunction* f = findBuiltinFunction(d.ident);
-            f && de.args->size() >= f->minArgs && de.args->size() <= f->maxArgs)
+        if (const BuiltinFunction* f = findBuiltinFunction(d.ident)) {
+            checkArgCount(f->name, f->minArgs, f->maxArgs, de.args->size());
             return std::invoke(f->gen, this, IntrinsicArgs(*de.args));
+        }
 
     // Type guard in expression position: v(T) or v.field(T) where T is a type.
     // The parser can't distinguish this from a call when ) is followed by END/ELSE/etc.
@@ -1578,7 +1580,8 @@ void CodeGen::genCall(const ProcCallStmt& s) {
     }
 
     // INC(v) / INC(v, n)  —  v := v + 1  or  v := v + n
-    if (refersToUniverse(d) && d.ident == "INC" && s.args && !s.args->empty()) {
+    if (refersToUniverse(d) && d.ident == "INC") {
+        checkArgCount("INC", 1, anyCount, s.args ? s.args->size() : 0);
         auto* de0 = dynamic_cast<const DesignatorExpr*>(s.args->at(0).get());
         if (!de0 || de0->args.has_value())
             error("INC: first argument must be a variable");
@@ -1592,7 +1595,8 @@ void CodeGen::genCall(const ProcCallStmt& s) {
     }
 
     // DEC(v) / DEC(v, n)  —  v := v - 1  or  v := v - n
-    if (refersToUniverse(d) && d.ident == "DEC" && s.args && !s.args->empty()) {
+    if (refersToUniverse(d) && d.ident == "DEC") {
+        checkArgCount("DEC", 1, anyCount, s.args ? s.args->size() : 0);
         auto* de0 = dynamic_cast<const DesignatorExpr*>(s.args->at(0).get());
         if (!de0 || de0->args.has_value())
             error("DEC: first argument must be a variable");
@@ -1606,7 +1610,8 @@ void CodeGen::genCall(const ProcCallStmt& s) {
     }
 
     // INCL(s, e)  —  s := s + {e}   (set bit e in the SET variable s)
-    if (refersToUniverse(d) && d.ident == "INCL" && s.args && s.args->size() >= 2) {
+    if (refersToUniverse(d) && d.ident == "INCL") {
+        checkArgCount("INCL", 2, 2, s.args ? s.args->size() : 0);
         auto* de0 = dynamic_cast<const DesignatorExpr*>(s.args->at(0).get());
         if (!de0 || de0->args.has_value())
             error("INCL: first argument must be a SET variable");
@@ -1620,7 +1625,8 @@ void CodeGen::genCall(const ProcCallStmt& s) {
     }
 
     // EXCL(s, e)  —  s := s - {e}   (clear bit e in the SET variable s)
-    if (refersToUniverse(d) && d.ident == "EXCL" && s.args && s.args->size() >= 2) {
+    if (refersToUniverse(d) && d.ident == "EXCL") {
+        checkArgCount("EXCL", 2, 2, s.args ? s.args->size() : 0);
         auto* de0 = dynamic_cast<const DesignatorExpr*>(s.args->at(0).get());
         if (!de0 || de0->args.has_value())
             error("EXCL: first argument must be a SET variable");
@@ -1634,7 +1640,8 @@ void CodeGen::genCall(const ProcCallStmt& s) {
     }
 
     // ASSERT(cond)  —  halt if condition is false
-    if (refersToUniverse(d) && d.ident == "ASSERT" && s.args && !s.args->empty()) {
+    if (refersToUniverse(d) && d.ident == "ASSERT") {
+        checkArgCount("ASSERT", 1, 1, s.args ? s.args->size() : 0);
         auto* cond = genExpr(*s.args->at(0));
         if (!cond->getType()->isIntegerTy(1))
             cond = b_->CreateICmpNE(cond, llvm::Constant::getNullValue(cond->getType()));
@@ -1652,12 +1659,14 @@ void CodeGen::genCall(const ProcCallStmt& s) {
 
     // LED(n)  —  RISC-specific display; no-op on x86-64. One argument, in
     // parentheses.
-    if (refersToUniverse(d) && d.ident == "LED" && s.args && s.args->size() == 1) {
+    if (refersToUniverse(d) && d.ident == "LED") {
+        checkArgCount("LED", 1, 1, s.args ? s.args->size() : 0);
         return;
     }
 
     // NEW(p)  –  built-in procedure
-    if (refersToUniverse(d) && d.ident == "NEW" && s.args && s.args->size() == 1) {
+    if (refersToUniverse(d) && d.ident == "NEW") {
+        checkArgCount("NEW", 1, 1, s.args ? s.args->size() : 0);
         auto* argDE = dynamic_cast<const DesignatorExpr*>(s.args->at(0).get());
         if (!argDE || argDE->args)
             error("NEW requires a simple pointer variable");

@@ -284,6 +284,41 @@ main/link/sema, host runtime, bare runtime, tests.
 
 ---
 
+## Built-ins as in the canonical compiler (decided 2026-12-24, before the 2.4 procedures table)
+
+The canonical Oberon compiler (revised until 2020) is newer than the report
+(Revision 1.10.2013 / 3.5.2016). Decision: oberonc follows the compiler's
+behaviour throughout, the report only where the compiler is silent; our
+code, comments and commits describe the behaviour in our own words and do
+not quote or cite its source. The `[builtin]` tests of `2551eb5` pinned
+some deviations; each is its own `fix:` commit with a failing test first,
+before the built-in procedures table, so no table records a deviation:
+
+1. [x] `LED` takes one argument, in parentheses (`6618700`).
+   - [x] Found on the way: a module's own procedure shadows the built-in of
+     that name, from its heading on (`c83a12c`).
+2. [x] Argument counts as in the canonical compiler: `LEN` 1, `INCL`/`EXCL`
+   2, `ASSERT` 1, `SYSTEM.COND`/`H`/`REG` 1 and a constant, `SYSTEM.LDREG`
+   2 (`SYSTEM.LED` 1 until fix 5 removes it). `INC`/`DEC` keep accepting
+   extra arguments, as there. A wrong count, or a missing "(" on a built-in
+   procedure, is now an error for every built-in instead of falling through
+   to an ordinary call ("unknown procedure: X"), with informative messages
+   (the user's choice): "INCL requires 2 arguments", "INC requires at
+   least 1 argument" (digits: simpler than words, user 2026-12-25).
+3. [ ] `ASSERT` requires a BOOLEAN.
+4. [ ] `SYSTEM.VAL(T, x)` may not widen: `T`'s size must not exceed `x`'s.
+5. [ ] `ADC`, `SBC`, `UML` and `LED` are predeclared built-ins; there is no
+   `SYSTEM.ADC`/`SBC`/`UML`/`LED`.
+6. [ ] `UML`'s result: an unsigned multiplication should give the low word
+   as its result and leave the high word in H; oberonc returns the high
+   word. Check the RISC5 specification first.
+
+Not pinned, for later: `PACK`, `UNPK` and `SYSTEM.LDPSR` are missing; `NEW`
+accepts a pointer to a non-record; `LEN` accepts a string constant; a body
+can call one of the module's own procedures declared after it (the
+canonical compiler requires the declaration first; `declareProcs` enters a
+whole level before any body).
+
 ## Trusting the generated code (added 2026-12-23, after 2.4)
 
 Raised while reviewing the 2.4 tables, with Thompson's "Reflections on

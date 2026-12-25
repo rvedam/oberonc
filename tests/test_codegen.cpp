@@ -652,40 +652,44 @@ static std::string inModule(std::string_view stmt) {
                        stmt);
 }
 
-TEST_CASE("Built-ins: a call with too few or too many arguments is an ordinary call",
-          "[codegen][builtin]") {
-    // The built-in's handler checks the count and declines; the call then
-    // fails as a call of an unknown procedure (a misleading message).
+TEST_CASE("Built-ins: a wrong argument count is an error", "[codegen][builtin]") {
+    // Each built-in takes a fixed number of arguments, in parentheses; INC
+    // and DEC take one or more.
     struct Case {
-        std::string_view stmt, name;
+        std::string_view stmt, error;
     };
-    for (auto [stmt, name] : std::initializer_list<Case>{
-             {"i := ABS()", "ABS"},
-             {"i := ABS(1, 2)", "ABS"},
-             {"b := ODD(1, 2)", "ODD"},
-             {"i := LEN()", "LEN"},
-             {"i := ORD()", "ORD"},
-             {"i := ORD(1, 2)", "ORD"},
-             {"c := CHR()", "CHR"},
-             {"i := FLOOR()", "FLOOR"},
-             {"i := FLT()", "FLT"},
-             {"i := LSL(1)", "LSL"},
-             {"i := LSL(1, 2, 3)", "LSL"},
-             {"i := ASR(1)", "ASR"},
-             {"i := ROR(1)", "ROR"},
-             {"INC()", "INC"},
-             {"DEC()", "DEC"},
-             {"INCL(s)", "INCL"},
-             {"EXCL(s)", "EXCL"},
-             {"ASSERT()", "ASSERT"},
-             {"NEW(p, p)", "NEW"},
-             // LED(n) takes one argument, in parentheses.
-             {"LED", "LED"},
-             {"LED()", "LED"},
-             {"LED(1, 2)", "LED"},
+    for (auto [stmt, error] : std::initializer_list<Case>{
+             {"i := ABS()", "ABS requires 1 argument"},
+             {"i := ABS(1, 2)", "ABS requires 1 argument"},
+             {"b := ODD(1, 2)", "ODD requires 1 argument"},
+             {"i := LEN()", "LEN requires 1 argument"},
+             {"i := LEN(a, 1)", "LEN requires 1 argument"},
+             {"i := ORD()", "ORD requires 1 argument"},
+             {"i := ORD(1, 2)", "ORD requires 1 argument"},
+             {"c := CHR()", "CHR requires 1 argument"},
+             {"i := FLOOR()", "FLOOR requires 1 argument"},
+             {"i := FLT()", "FLT requires 1 argument"},
+             {"i := LSL(1)", "LSL requires 2 arguments"},
+             {"i := LSL(1, 2, 3)", "LSL requires 2 arguments"},
+             {"i := ASR(1)", "ASR requires 2 arguments"},
+             {"i := ROR(1)", "ROR requires 2 arguments"},
+             {"INC", "INC requires at least 1 argument"},
+             {"INC()", "INC requires at least 1 argument"},
+             {"DEC()", "DEC requires at least 1 argument"},
+             {"INCL(s)", "INCL requires 2 arguments"},
+             {"INCL(s, 1, 2)", "INCL requires 2 arguments"},
+             {"EXCL(s)", "EXCL requires 2 arguments"},
+             {"EXCL(s, 1, 2)", "EXCL requires 2 arguments"},
+             {"ASSERT()", "ASSERT requires 1 argument"},
+             {"ASSERT(TRUE, 1)", "ASSERT requires 1 argument"},
+             {"NEW", "NEW requires 1 argument"},
+             {"NEW(p, p)", "NEW requires 1 argument"},
+             {"LED", "LED requires 1 argument"},
+             {"LED()", "LED requires 1 argument"},
+             {"LED(1, 2)", "LED requires 1 argument"},
          }) {
         INFO(stmt);
-        CHECK(tryCompile(inModule(stmt)) == std::format("codegen: unknown procedure: {}", name));
+        CHECK(tryCompile(inModule(stmt)) == std::format("codegen: {}", error));
     }
 }
 
@@ -694,9 +698,19 @@ TEST_CASE("Built-ins: LED(n) compiles", "[codegen][builtin]") {
     CHECK(tryCompileVerify(inModule("LED(21H)")).empty());
 }
 
-TEST_CASE("Built-ins: extra arguments that are accepted and ignored", "[codegen][builtin]") {
-    for (std::string_view stmt : {"INC(i, 1, 2)", "DEC(i, 1, 2)", "INCL(s, 1, 2)", "EXCL(s, 1, 2)",
-                                  "ASSERT(TRUE, 1)", "i := LEN(a, 1)"}) {
+TEST_CASE("Built-ins: a body above a module's own procedure of that name gets the built-in",
+          "[codegen][builtin]") {
+    // A declaration is visible from its heading on, so in P, INCL is still
+    // the built-in, and its count is checked as the built-in's.
+    CHECK(tryCompile("MODULE B; VAR s: SET;\n"
+                     "PROCEDURE P; BEGIN INCL(s, 1, 2) END P;\n"
+                     "PROCEDURE INCL(a, b, c: INTEGER); END INCL;\n"
+                     "END B.") == "codegen: INCL requires 2 arguments");
+}
+
+TEST_CASE("Built-ins: INC and DEC accept and ignore extra arguments", "[codegen][builtin]") {
+    // Unlike the other built-ins, INC and DEC have no upper limit.
+    for (std::string_view stmt : {"INC(i, 1, 2)", "DEC(i, 1, 2)"}) {
         INFO(stmt);
         CHECK(tryCompileVerify(inModule(stmt)).empty());
     }
@@ -707,30 +721,50 @@ TEST_CASE("SYSTEM: intrinsics that check their argument count", "[codegen][built
         std::string_view stmt, error;
     };
     for (auto [stmt, error] : std::initializer_list<Case>{
-             {"i := SYSTEM.ADR()", "SYSTEM.ADR requires one argument"},
-             {"i := SYSTEM.SIZE()", "SYSTEM.SIZE requires one argument"},
-             {"b := SYSTEM.BIT(1)", "SYSTEM.BIT requires two arguments"},
-             {"i := SYSTEM.VAL(INTEGER)", "SYSTEM.VAL requires two arguments"},
-             {"i := SYSTEM.ADC(1)", "SYSTEM.ADC requires two arguments"},
-             {"i := SYSTEM.SBC(1)", "SYSTEM.SBC requires two arguments"},
-             {"i := SYSTEM.UML(1)", "SYSTEM.UML requires two arguments"},
-             {"SYSTEM.GET(1)", "SYSTEM.GET requires two arguments"},
-             {"SYSTEM.PUT(1)", "SYSTEM.PUT requires two arguments"},
-             {"SYSTEM.COPY(1, 2)", "SYSTEM.COPY requires three arguments"},
+             {"i := SYSTEM.ADR()", "SYSTEM.ADR requires 1 argument"},
+             {"i := SYSTEM.SIZE()", "SYSTEM.SIZE requires 1 argument"},
+             {"b := SYSTEM.BIT(1)", "SYSTEM.BIT requires 2 arguments"},
+             {"i := SYSTEM.VAL(INTEGER)", "SYSTEM.VAL requires 2 arguments"},
+             {"i := SYSTEM.ADC(1)", "SYSTEM.ADC requires 2 arguments"},
+             {"i := SYSTEM.SBC(1)", "SYSTEM.SBC requires 2 arguments"},
+             {"i := SYSTEM.UML(1)", "SYSTEM.UML requires 2 arguments"},
+             {"SYSTEM.GET(1)", "SYSTEM.GET requires 2 arguments"},
+             {"SYSTEM.PUT(1)", "SYSTEM.PUT requires 2 arguments"},
+             {"SYSTEM.COPY(1, 2)", "SYSTEM.COPY requires 3 arguments"},
+             // The stubs check their counts too.
+             {"b := SYSTEM.COND()", "SYSTEM.COND requires 1 argument"},
+             {"b := SYSTEM.COND(1, 2)", "SYSTEM.COND requires 1 argument"},
+             {"i := SYSTEM.H()", "SYSTEM.H requires 1 argument"},
+             {"i := SYSTEM.H(1, 2)", "SYSTEM.H requires 1 argument"},
+             {"i := SYSTEM.REG()", "SYSTEM.REG requires 1 argument"},
+             {"i := SYSTEM.REG(1, 2)", "SYSTEM.REG requires 1 argument"},
+             {"SYSTEM.LDREG(1)", "SYSTEM.LDREG requires 2 arguments"},
+             {"SYSTEM.LDREG(1, 2, 3)", "SYSTEM.LDREG requires 2 arguments"},
+             {"SYSTEM.LED()", "SYSTEM.LED requires 1 argument"},
+             {"SYSTEM.LED(1, 2)", "SYSTEM.LED requires 1 argument"},
          }) {
         INFO(stmt);
         CHECK(tryCompile(inModule(stmt)) == std::format("codegen: {}", error));
     }
 }
 
-TEST_CASE("SYSTEM: COND H REG LDREG and LED accept any argument count", "[codegen][builtin]") {
-    // These are stubs on the hosted and bare-metal targets and do not look
-    // at their arguments.
-    for (std::string_view stmt : {"b := SYSTEM.COND()", "i := SYSTEM.H()", "i := SYSTEM.H(1, 2)",
-                                  "i := SYSTEM.REG()", "i := SYSTEM.REG(1, 2)", "SYSTEM.LDREG(1)",
-                                  "SYSTEM.LDREG(1, 2, 3)", "SYSTEM.LED()", "SYSTEM.LED(1, 2)"}) {
+TEST_CASE("SYSTEM: COND H and REG take a constant", "[codegen][builtin]") {
+    // COND, H and REG name a condition or register, so their argument is a constant.
+    for (std::string_view stmt : {"b := SYSTEM.COND(1)", "i := SYSTEM.H(0)", "i := SYSTEM.REG(15)",
+                                  "i := SYSTEM.REG(2 * 7 + 1)"}) {
         INFO(stmt);
         CHECK(tryCompileVerify(inModule(stmt)).empty());
+    }
+    struct Case {
+        std::string_view stmt, error;
+    };
+    for (auto [stmt, error] : std::initializer_list<Case>{
+             {"b := SYSTEM.COND(i)", "SYSTEM.COND argument must be a constant"},
+             {"i := SYSTEM.H(i)", "SYSTEM.H argument must be a constant"},
+             {"i := SYSTEM.REG(i + 1)", "SYSTEM.REG argument must be a constant"},
+         }) {
+        INFO(stmt);
+        CHECK(tryCompile(inModule(stmt)) == std::format("codegen: {}", error));
     }
 }
 

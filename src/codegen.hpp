@@ -229,24 +229,22 @@ class CodeGen {
         TypeOfFirstArg,       // the type of the first argument (ABS, LSL, ASR, ROR)
     };
     // A SYSTEM function: its name, the argument count it requires (an error
-    // otherwise; nullopt: any count is accepted), its result type and the
-    // member function that generates it.
+    // otherwise), its result type and the member function that generates it.
     struct SysFunction {
         std::string_view name;
-        std::optional<std::size_t> argCount;
+        std::size_t argCount;
         ResultType result;
         llvm::Value* (CodeGen::*gen)(IntrinsicArgs args);
     };
     // A SYSTEM procedure: the same without a result.
     struct SysProcedure {
         std::string_view name;
-        std::optional<std::size_t> argCount;
+        std::size_t argCount;
         void (CodeGen::*gen)(IntrinsicArgs args);
     };
     // A built-in function procedure: its name, the argument counts it takes
-    // (any other count is not this built-in: the call is compiled as an
-    // ordinary call), its result type and the member function that
-    // generates it.
+    // (any other count is an error), its result type and the member function
+    // that generates it.
     struct BuiltinFunction {
         std::string_view name;
         std::size_t minArgs;
@@ -259,9 +257,13 @@ class CodeGen {
     static std::span<const SysProcedure> sysProcedures();
     static std::span<const BuiltinFunction> builtinFunctions();
     static const BuiltinFunction* findBuiltinFunction(std::string_view name);
-    // Reports a wrong argument count of SYSTEM.name.
-    void checkSysArgCount(std::string_view name, std::optional<std::size_t> required,
-                          std::size_t given);
+    // No upper limit on the argument count (INC, DEC).
+    static constexpr std::size_t anyCount = std::numeric_limits<std::size_t>::max();
+    // Reports a call of the intrinsic name with a count outside min..max
+    // (exact: min == max; no upper limit: max == anyCount).
+    void checkArgCount(std::string_view name, std::size_t min, std::size_t max, std::size_t given);
+    // Reports an argument of the intrinsic name that is not a constant.
+    void requireConstant(std::string_view name, const Expr& arg);
     OberonTypePtr resultType(ResultType result, const Args& args);
     llvm::Value* sysAdr(IntrinsicArgs args);
     llvm::Value* sysSize(IntrinsicArgs args);
