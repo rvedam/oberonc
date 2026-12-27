@@ -349,6 +349,19 @@ can call one of the module's own procedures declared after it (the
 canonical compiler requires the declaration first; `declareProcs` enters a
 whole level before any body).
 
+## Semantic analysis pass (proposal, added 2026-12-25)
+
+oberonc has no semantic analysis: lexer → parser → codegen, and names,
+types and constant values are worked out while code is generated, only
+where codegen needs them; each new check exposed another approximation.
+The proposal, reviewed 2026-12-27, with a migration in IR-identical
+steps and the decisions settled in review, is in
+`semantic-analysis-plan.md`: a separate
+pass (`OberonSemanticAnalyzer`) with a real symbol table and symbol
+files, replacing the re-parse of imported sources. It suggests moving
+fixes B, 3 and 4 above into the new pass, and doing fixes 5 and 6 and
+the 2.4 procedures table first.
+
 ## Trusting the generated code (added 2026-12-23, after 2.4)
 
 Raised while reviewing the 2.4 tables, with Thompson's "Reflections on

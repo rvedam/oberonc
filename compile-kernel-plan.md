@@ -662,6 +662,8 @@ Architecture, decisions and test plan: `input-drivers-plan.md`. Input goes throu
 
 Clicking a command on the desktop currently reports a module load failure, because `Modules.Load` is disabled (Bug 10: everything is statically linked).
 
+Related compiler design (`semantic-analysis-plan.md`, "Symbol files"): object files record each module's imports and keys, and each module's init calls its imports' inits once, imports first, the order `Modules.Load` uses. A run-time loader built on that format can later replace the static table.
+
 - [ ] Generate a static table of modules and their exported commands at link time
 - [ ] Make `Modules.ThisMod`/`ThisCommand` resolve names from that table
 - [ ] Smoke test: run a command (e.g. `System.Directory`) and check the result
