@@ -600,6 +600,34 @@ Fix options: put the stack below the page tables, separated by an unmapped 4 KiB
 
 ---
 
+## Backlog: A native backend for hosted builds — 📋 LONG TERM (added 2026-12-27)
+
+### Why
+
+Measured 2026-12-27 on the 16 Project Oberon modules (4,668 lines, `--int32`, Debug build of oberonc, best of 3): oberonc's front end takes 405 ms in all, and `llc -O2` takes 959 ms, 2.4 times as long (308 ms for `FileDir` alone). Once imports are read from symbol files (`semantic-analysis-plan.md`), LLVM is most of the cost of a compile. Compilers known for compiling fast, the canonical Oberon compiler and Go's, both generate code with a simple backend of their own, without a general optimiser.
+
+### Scope
+
+- **Hosted builds only**: applications compiled with oberonc for macOS and Linux, where compile speed matters during development. It does not help the Project Oberon kernel revival, which keeps LLVM (bare-metal targets, `llc`, `ld.lld`).
+- **Alongside LLVM, not instead of it**: LLVM stays for optimised and freestanding builds; the native backend is a fast path. Both read the same input: the annotated, checked tree that the semantic analysis pass produces. That pass must therefore not depend on LLVM (it doesn't, in the proposal).
+- **Targets**: aarch64 and x86_64, the hosts we build on.
+
+### To design
+
+- The code generator's input: the annotated tree directly, or a small IR of our own.
+- Register allocation: simple, local allocation.
+- Calls into the C runtime (`liboberon_runtime.a`) follow the platform ABI, and so does the layout of records and arrays. It must agree with the LLVM backend, so modules compiled by either can be linked together.
+- Output: assembly text for the system assembler (simplest), or object files written directly (Mach-O and ELF; faster, more work).
+- Debug information (DWARF), at least line tables.
+
+### Before starting
+
+- A compile-time benchmark that CI tracks (the Project Oberon modules, Release build), to measure the gain and to keep it.
+- A fast `-O0` mode with LLVM first: cheap to add, and it shows how much of the gap remains.
+- The semantic analysis pass and symbol files done.
+
+---
+
 ## Next work tracker — added 2026-10-18
 
 Planned work after the boot smoke tests (504191d), in the order we intend to do it. Update the status column as items move along.
@@ -619,6 +647,7 @@ Planned work after the boot smoke tests (504191d), in the order we intend to do 
 | 9 | Version the clang-format pre-commit hook so it works the same on Linux and macOS; format the whole repo once | ✅ DONE (2026-12-06) |
 | 10 | Raspberry Pi 1 Model B+ port (32-bit ARMv6): ARM32 backend, `rpi1` board, USB HID input — after a stable v1 | 📋 LONG TERM |
 | 11 | Follow-ups from the 2026-12-15 LL(1) review of the parser | ➡️ MOVED to `cpp23-plan.md` (2026-12-21) |
+| 12 | A native backend for hosted builds (fast compiles; LLVM stays for optimised and bare-metal builds; see the backlog section above) | 📋 LONG TERM |
 
 ### 1. Coverage-gap tests — ✅ DONE (2026-12-06)
 
