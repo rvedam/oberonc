@@ -305,7 +305,37 @@ before the built-in procedures table, so no table records a deviation:
    to an ordinary call ("unknown procedure: X"), with informative messages
    (the user's choice): "INCL requires 2 arguments", "INC requires at
    least 1 argument" (digits: simpler than words, user 2026-12-25).
-3. [ ] `ASSERT` requires a BOOLEAN.
+3. [ ] `ASSERT` requires a BOOLEAN. Its check trusts `exprType`, which
+   exposed two older typing bugs, fixed first:
+   - [x] Constants are folded according to their type (`foldConst`): an
+     alias of a BOOLEAN constant was the INTEGER -1, a local constant not
+     folded was typed INTEGER, a module-level one not folded (SET, REAL,
+     BOOLEAN expressions) was dropped without a word, and an imported
+     non-INTEGER constant was left out. `foldConst` also folds the
+     built-in functions of constants (ABS, ODD, ORD, CHR, FLT, FLOOR, LSL,
+     ASR, ROR; ORD of a REAL is its bit pattern, of NIL 0), LEN of an
+     array of fixed length, `SYSTEM.SIZE`, NIL, string comparisons and set
+     inclusion.
+     One rule at every level: a constant that `foldConst` cannot fold (a
+     parameter, an address, operands of mixed types) is an error. A
+     qualified name is a constant only if its qualifier is a module this
+     one imports (an imported module's own imports while its constants
+     are folded): `r.name` used to fall back to a constant `name` (wrong
+     code in string comparisons and copies). Imported string constants
+     are copied whole. Known limits, for the semantic analysis pass:
+     an imported module's constants are folded in the importer's
+     context (its `SYSTEM` alias, its scopes, before the imported
+     module's types exist), so for example an imported
+     `SYSTEM.SIZE(T)` constant is left out unless the importer imports
+     `SYSTEM` under the same name, and an imported `LEN` constant is
+     always left out; an imported module's own import
+     aliases (`IMPORT F := Files`) are not honoured; `evalConstInt`
+     (array lengths, CASE labels) is still integer-only, still has the
+     bare-name fallback, and divides the most negative INTEGER by -1 in
+     C++ (undefined; a trap on x86_64); `SYSTEM.VAL` of a constant is
+     not a constant.
+   - [ ] `exprType` finds a called procedure through the scopes, not by its
+     global name (a shadowing parameter; same-named nested procedures).
 4. [ ] `SYSTEM.VAL(T, x)` may not widen: `T`'s size must not exceed `x`'s.
 5. [ ] `ADC`, `SBC`, `UML` and `LED` are predeclared built-ins; there is no
    `SYSTEM.ADC`/`SBC`/`UML`/`LED`.

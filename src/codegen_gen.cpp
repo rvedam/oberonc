@@ -630,19 +630,14 @@ llvm::Value* CodeGen::genStringOperand(const Expr& e) {
             content.clear(); // 0X = empty string
         return strLitPtr(getOrCreateStrLit(content));
     }
-    if (auto* de = dynamic_cast<const DesignatorExpr*>(&e)) {
-        if (!de->args) {
-            // A CHAR constant compared with an array is a one-character string.
-            auto* sym = lookupSym(de->desig->ident);
-            if (de->desig->selectors.empty() && de->desig->module.empty() && sym && sym->isConst &&
-                sym->type && sym->type->kind == TypeKind::Char) {
-                auto* ci = llvm::cast<llvm::ConstantInt>(sym->llvmVal);
-                std::string content(1, static_cast<char>(ci->getZExtValue()));
-                if (content[0] == '\0')
-                    content.clear();
-                return strLitPtr(getOrCreateStrLit(content));
-            }
-        }
+    // A CHAR constant (named, imported or computed) compared with an array
+    // is a one-character string.
+    if (auto c = foldConst(e); c && c->type->kind == TypeKind::Char) {
+        std::string content(
+            1, static_cast<char>(llvm::cast<llvm::ConstantInt>(c->value)->getZExtValue()));
+        if (content[0] == '\0')
+            content.clear();
+        return strLitPtr(getOrCreateStrLit(content));
     }
     return genExpr(e);
 }
@@ -1539,11 +1534,10 @@ void CodeGen::genArrayOrRecordCopy(llvm::Value* dst, OberonTypePtr dstTy, const 
         srcPtr = genStringOperand(src);
         srcSize = genLength(*sl, nullptr);
     } else if (auto* de = dynamic_cast<const DesignatorExpr*>(&src); de && !de->args) {
-        auto* sym = lookupSym(de->desig->ident);
-        if (de->desig->selectors.empty() && sym && sym->isConst && sym->type &&
-            sym->type->kind == TypeKind::String) {
-            srcPtr = genStringOperand(src);
-            auto* gv = llvm::cast<llvm::GlobalVariable>(sym->llvmVal);
+        // A string constant, named or imported: copy its characters and 0X.
+        if (auto c = foldConst(src); c && c->type->kind == TypeKind::String) {
+            srcPtr = strLitPtr(llvm::cast<llvm::GlobalVariable>(c->value));
+            auto* gv = llvm::cast<llvm::GlobalVariable>(c->value);
             srcSize = llvm::ConstantInt::get(i64, DL.getTypeAllocSize(gv->getValueType()));
         } else {
             auto [a, sty] = genAddr(*de->desig);

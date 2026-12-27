@@ -17,6 +17,7 @@
 #include <llvm/IR/DataLayout.h>
 
 #include <algorithm>
+#include <cmath>
 #include <cassert>
 #include <fstream>
 #include <ranges>
@@ -609,6 +610,17 @@ void CodeGen::loadModuleInterface(const std::string& alias, const std::string& m
     listModule();
 
     // Import exported constants as compile-time values in the symbol table.
+    // A qualified name in them names one of this module's own imports.
+    std::set<std::string> ownImports;
+    for (auto& imp : importedMod.imports)
+        ownImports.insert(imp.name);
+    struct RestoreConstModules {
+        CodeGen& cg;
+        const std::set<std::string>* saved;
+        ~RestoreConstModules() {
+            cg.constModules_ = saved;
+        }
+    } restore{*this, std::exchange(constModules_, &ownImports)};
     std::vector<std::string> importTempConstKeys;
     for (auto& cd : importedMod.decls.consts) {
         if (!cd.exported)
@@ -616,12 +628,11 @@ void CodeGen::loadModuleInterface(const std::string& alias, const std::string& m
         std::string symKey = alias + "_" + cd.name;
         if (lookupSym(symKey))
             continue;
-        try {
-            int64_t val = evalConstInt(*cd.value);
+        if (auto c = foldConst(*cd.value)) {
             Symbol sym;
             sym.isConst = true;
-            sym.type = typeTable_["INTEGER"];
-            sym.llvmVal = intConst(val);
+            sym.type = c->type;
+            sym.llvmVal = c->value;
             addSym(symKey, sym); // copy; we also register the short name below
             // Register under the short name so that Pass 2 resolveType/evalConstInt
             // can resolve unqualified references (e.g. "FnLength" in the expression
@@ -630,8 +641,7 @@ void CodeGen::loadModuleInterface(const std::string& alias, const std::string& m
                 addSym(cd.name, std::move(sym));
                 importTempConstKeys.push_back(cd.name);
             }
-        } catch (...) { /* skip non-integer-foldable constants */
-        }
+        } // a constant not folded here is left out
     }
 
     // -----------------------------------------------------------------------
@@ -870,56 +880,18 @@ void CodeGen::loadModuleInterface(const std::string& alias, const std::string& m
 // -----------------------------------------------------------------------
 // Constant declarations
 // -----------------------------------------------------------------------
-void CodeGen::genConstDecls(const std::vector<ConstDecl>& decls, bool global) {
+void CodeGen::genConstDecls(const std::vector<ConstDecl>& decls) {
     for (auto& cd : decls) {
         Symbol sym;
         sym.isConst = true;
-        if (auto* s = dynamic_cast<const StringLitExpr*>(cd.value.get())) {
-            std::string content = parseStrContent(s->raw);
-            bool isHexChar = !s->raw.empty() && s->raw.back() == 'X';
-            bool isCharLit = isHexChar || content.size() == 1;
-            if (isCharLit) {
-                // Single-char or hex char constant: register as CHAR (i8), not String (ptr).
-                unsigned char cv = content.empty() ? '\0' : static_cast<unsigned char>(content[0]);
-                sym.type = typeTable_["CHAR"];
-                sym.llvmVal = llvm::ConstantInt::get(llvm::Type::getInt8Ty(ctx_), cv);
-            } else {
-                auto* gv = getOrCreateStrLit(content);
-                auto t = std::make_shared<OberonType>();
-                t->kind = TypeKind::String;
-                t->name = "STRING";
-                sym.type = t;
-                sym.llvmVal = gv;
-            }
-        } else if (auto* i = dynamic_cast<const IntLitExpr*>(cd.value.get())) {
-            sym.type = typeTable_["INTEGER"];
-            sym.llvmVal = intConst(parseIntLit(i->raw));
-        } else if (auto* r = dynamic_cast<const RealLitExpr*>(cd.value.get())) {
-            sym.type = typeTable_["REAL"];
-            sym.llvmVal = llvm::ConstantFP::get(realTy(), parseRealLit(r->raw));
-        } else if (dynamic_cast<const TrueExpr*>(cd.value.get())) {
-            sym.type = typeTable_["BOOLEAN"];
-            sym.llvmVal = llvm::ConstantInt::getTrue(ctx_);
-        } else if (dynamic_cast<const FalseExpr*>(cd.value.get())) {
-            sym.type = typeTable_["BOOLEAN"];
-            sym.llvmVal = llvm::ConstantInt::getFalse(ctx_);
+        if (auto c = foldConst(*cd.value)) {
+            sym.type = c->type;
+            sym.llvmVal = c->value;
         } else {
-            // Try to fold as a compile-time integer constant first.
-            // This handles negatives (-64), hex constants, arithmetic, etc.
-            try {
-                int64_t val = evalConstInt(*cd.value);
-                sym.type = typeTable_["INTEGER"];
-                sym.llvmVal = intConst(val);
-            } catch (const std::runtime_error&) {
-                // Not a constant integer: can only generate in a function context.
-                if (!global) {
-                    sym.type = typeTable_["INTEGER"]; // best guess
-                    sym.llvmVal = genExpr(*cd.value);
-                }
-            }
+            // The same rule in a procedure as at module level.
+            error("CONST " + cd.name + " is not a constant expression");
         }
-        if (sym.llvmVal)
-            addSym(cd.name, std::move(sym));
+        addSym(cd.name, std::move(sym));
     }
 }
 
@@ -1081,7 +1053,7 @@ void CodeGen::genProc(const ProcDecl& pd) {
     // Nested declarations (call helpers directly — ProcDecl holds unique_ptrs, no copy)
     registerTypeDecls(pd.types);
     fillTypeDecls(pd.types);
-    genConstDecls(pd.consts, /*global=*/false);
+    genConstDecls(pd.consts);
     genVarDecls(pd.vars, /*global=*/false);
     declareProcs(pd.procs);
     // Save context before generating nested procedures: each genProc call clobbers
@@ -1131,7 +1103,7 @@ void CodeGen::genProc(const ProcDecl& pd) {
 // DeclarationSequence  (delegates to const/var/type/proc generators)
 // -----------------------------------------------------------------------
 void CodeGen::genDecls(const DeclarationSequence& ds, bool global) {
-    genConstDecls(ds.consts, global); // must precede type/var resolution
+    genConstDecls(ds.consts); // must precede type/var resolution
     registerTypeDecls(ds.types);
     fillTypeDecls(ds.types);
     genVarDecls(ds.vars, global);
@@ -1245,6 +1217,381 @@ double CodeGen::parseRealLit(const std::string& raw) {
 
 // Evaluate a compile-time constant integer expression.
 // Handles integer literals and references to named integer constants.
+// -----------------------------------------------------------------------
+// Constant folding by type
+// -----------------------------------------------------------------------
+std::optional<CodeGen::ConstValue> CodeGen::foldConst(const Expr& e) {
+    auto* setLL = llvm::cast<llvm::IntegerType>(toLLVM(typeTable_["SET"]));
+    unsigned setBits = setLL->getBitWidth();
+    uint64_t setMask = setBits >= 64 ? ~uint64_t(0) : (uint64_t(1) << setBits) - 1;
+
+    auto boolean = [&](bool v) {
+        return ConstValue{typeTable_["BOOLEAN"], llvm::ConstantInt::getBool(ctx_, v)};
+    };
+    auto integer = [&](int64_t v) { return ConstValue{typeTable_["INTEGER"], intConst(v)}; };
+    auto real = [&](double v) {
+        return ConstValue{typeTable_["REAL"], llvm::ConstantFP::get(realTy(), v)};
+    };
+    auto set = [&](uint64_t v) {
+        return ConstValue{typeTable_["SET"], llvm::ConstantInt::get(setLL, v & setMask)};
+    };
+    auto kindOf = [](const ConstValue& c) { return c.type->kind; };
+    auto intOf = [](const ConstValue& c) {
+        return llvm::cast<llvm::ConstantInt>(c.value)->getSExtValue();
+    };
+    auto bitsOf = [](const ConstValue& c) {
+        return llvm::cast<llvm::ConstantInt>(c.value)->getZExtValue();
+    };
+    auto realOf = [](const ConstValue& c) {
+        llvm::APFloat v = llvm::cast<llvm::ConstantFP>(c.value)->getValueAPF();
+        bool lost = false;
+        v.convert(llvm::APFloat::IEEEdouble(), llvm::APFloat::rmNearestTiesToEven, &lost);
+        return v.convertToDouble();
+    };
+    // Wrapping integer arithmetic, as at run time (no signed overflow in C++).
+    auto wrap = [](uint64_t v) { return static_cast<int64_t>(v); };
+
+    if (auto* il = dynamic_cast<const IntLitExpr*>(&e))
+        return integer(parseIntLit(il->raw));
+    if (auto* rl = dynamic_cast<const RealLitExpr*>(&e))
+        return real(parseRealLit(rl->raw));
+    if (auto* sl = dynamic_cast<const StringLitExpr*>(&e)) {
+        std::string content = parseStrContent(sl->raw);
+        bool isHexChar = !sl->raw.empty() && sl->raw.back() == 'X';
+        if (isHexChar || content.size() == 1) { // a CHAR constant
+            unsigned char cv = content.empty() ? '\0' : static_cast<unsigned char>(content[0]);
+            return ConstValue{typeTable_["CHAR"],
+                              llvm::ConstantInt::get(llvm::Type::getInt8Ty(ctx_), cv)};
+        }
+        auto t = std::make_shared<OberonType>();
+        t->kind = TypeKind::String;
+        t->name = "STRING";
+        return ConstValue{t, getOrCreateStrLit(content)};
+    }
+    if (dynamic_cast<const TrueExpr*>(&e))
+        return boolean(true);
+    if (dynamic_cast<const FalseExpr*>(&e))
+        return boolean(false);
+    if (dynamic_cast<const NilExpr*>(&e)) {
+        auto t = std::make_shared<OberonType>();
+        t->kind = TypeKind::Nil;
+        t->name = "NIL";
+        return ConstValue{t, llvm::ConstantPointerNull::get(ptrTy())};
+    }
+
+    if (auto* de = dynamic_cast<const DesignatorExpr*>(&e); de && de->args)
+        return foldBuiltin(*de);
+    if (auto* de = dynamic_cast<const DesignatorExpr*>(&e)) {
+        if (!de->desig->selectors.empty())
+            return std::nullopt;
+        // A qualified name is an imported module's constant (key
+        // "FileDir_ExTabSize"); otherwise it is a record field (r.x) or the
+        // like, never the unqualified constant of that name.
+        Symbol* sym = nullptr;
+        if (de->desig->module.empty())
+            sym = lookupSym(de->desig->ident);
+        else if (constModules_->contains(de->desig->module))
+            sym = lookupSym(de->desig->module + "_" + de->desig->ident);
+        // A procedure is a constant symbol too, but not a constant value.
+        if (!sym || !sym->isConst || !sym->type || sym->type->kind == TypeKind::Procedure)
+            return std::nullopt;
+        // A number, character, BOOLEAN, set, string or NIL; nothing else
+        // (such as an address) is a constant value.
+        if (llvm::isa_and_nonnull<llvm::ConstantInt, llvm::ConstantFP>(sym->llvmVal) ||
+            (sym->type->kind == TypeKind::String &&
+             llvm::isa_and_nonnull<llvm::GlobalVariable>(sym->llvmVal)) ||
+            (sym->type->kind == TypeKind::Nil &&
+             llvm::isa_and_nonnull<llvm::ConstantPointerNull>(sym->llvmVal)))
+            return ConstValue{sym->type, llvm::cast<llvm::Constant>(sym->llvmVal)};
+        return std::nullopt;
+    }
+
+    if (auto* se = dynamic_cast<const SetExpr*>(&e)) {
+        uint64_t bits = 0;
+        for (auto& elem : se->elements) {
+            auto lo = foldConst(*elem.lo);
+            auto hi = elem.hi ? foldConst(*elem.hi) : lo;
+            if (!lo || !hi || kindOf(*lo) != TypeKind::Integer || kindOf(*hi) != TypeKind::Integer)
+                return std::nullopt;
+            // Elements outside 0..setBits-1 are left out, as at run time.
+            for (int64_t v = std::max<int64_t>(intOf(*lo), 0);
+                 v <= std::min<int64_t>(intOf(*hi), setBits - 1); ++v)
+                bits |= uint64_t(1) << v;
+        }
+        return set(bits);
+    }
+
+    if (auto* ue = dynamic_cast<const UnaryExpr*>(&e)) {
+        auto x = foldConst(*ue->operand);
+        if (!x)
+            return std::nullopt;
+        switch (ue->op) {
+        case UnaryOp::Plus:
+            if (kindOf(*x) == TypeKind::Integer || kindOf(*x) == TypeKind::Real)
+                return x;
+            return std::nullopt;
+        case UnaryOp::Minus:
+            if (kindOf(*x) == TypeKind::Integer)
+                return integer(wrap(0 - static_cast<uint64_t>(intOf(*x))));
+            if (kindOf(*x) == TypeKind::Real)
+                return real(-realOf(*x));
+            if (kindOf(*x) == TypeKind::Set)
+                return set(~bitsOf(*x));
+            return std::nullopt;
+        case UnaryOp::Not:
+            if (kindOf(*x) == TypeKind::Boolean)
+                return boolean(!bitsOf(*x));
+            return std::nullopt;
+        }
+        return std::nullopt;
+    }
+
+    auto* be = dynamic_cast<const BinaryExpr*>(&e);
+    if (!be)
+        return std::nullopt;
+    auto l = foldConst(*be->left);
+    auto r = foldConst(*be->right);
+    if (!l || !r)
+        return std::nullopt;
+    if (be->op == BinaryOp::In) {
+        if (kindOf(*l) != TypeKind::Integer || kindOf(*r) != TypeKind::Set)
+            return std::nullopt;
+        int64_t v = intOf(*l);
+        return boolean(v >= 0 && v < static_cast<int64_t>(setBits) && (bitsOf(*r) >> v & 1));
+    }
+    // A comparison of two values of an ordered kind.
+    auto compare = [&](auto a, auto b) -> std::optional<ConstValue> {
+        switch (be->op) {
+        case BinaryOp::Eq:
+            return boolean(a == b);
+        case BinaryOp::Neq:
+            return boolean(a != b);
+        case BinaryOp::Lt:
+            return boolean(a < b);
+        case BinaryOp::Leq:
+            return boolean(a <= b);
+        case BinaryOp::Gt:
+            return boolean(a > b);
+        case BinaryOp::Geq:
+            return boolean(a >= b);
+        default:
+            return std::nullopt;
+        }
+    };
+    // The characters of a string constant, without its 0X; a CHAR is a
+    // one-character string when compared with a string.
+    auto stringOf = [](const ConstValue& c) -> std::string {
+        if (c.type->kind == TypeKind::Char) {
+            auto ch = static_cast<char>(llvm::cast<llvm::ConstantInt>(c.value)->getZExtValue());
+            return ch == '\0' ? std::string() : std::string(1, ch); // 0X is ""
+        }
+        auto* init = llvm::cast<llvm::GlobalVariable>(c.value)->getInitializer();
+        if (auto* cds = llvm::dyn_cast<llvm::ConstantDataSequential>(init))
+            return cds->getAsCString().str();
+        return ""; // "": all zero
+    };
+    auto isString = [&](const ConstValue& c) { return kindOf(c) == TypeKind::String; };
+    if ((isString(*l) && (isString(*r) || kindOf(*r) == TypeKind::Char)) ||
+        (isString(*r) && kindOf(*l) == TypeKind::Char))
+        return compare(stringOf(*l), stringOf(*r));
+    if (kindOf(*l) != kindOf(*r))
+        return std::nullopt;
+    switch (kindOf(*l)) {
+    case TypeKind::Integer: {
+        int64_t a = intOf(*l), b = intOf(*r);
+        auto ua = static_cast<uint64_t>(a), ub = static_cast<uint64_t>(b);
+        switch (be->op) {
+        case BinaryOp::Add:
+            return integer(wrap(ua + ub));
+        case BinaryOp::Sub:
+            return integer(wrap(ua - ub));
+        case BinaryOp::Mul:
+            return integer(wrap(ua * ub));
+        case BinaryOp::IDiv:
+        case BinaryOp::IMod: {
+            // Floor division, as at run time: -7 DIV 2 = -4, -7 MOD 2 = 1.
+            if (b == 0)
+                error("constant division by zero");
+            if (b == -1) // the most negative value wraps to itself; no remainder
+                return integer(be->op == BinaryOp::IDiv ? wrap(0 - ua) : 0);
+            int64_t q = a / b, m = a % b;
+            if (m != 0 && ((m < 0) != (b < 0))) {
+                --q;
+                m += b;
+            }
+            return integer(be->op == BinaryOp::IDiv ? q : m);
+        }
+        default:
+            return compare(a, b);
+        }
+    }
+    case TypeKind::Real: {
+        double a = realOf(*l), b = realOf(*r);
+        switch (be->op) {
+        case BinaryOp::Neq: // ordered, as at run time: FALSE if either is a NaN
+            return boolean(a < b || a > b);
+        case BinaryOp::Add:
+            return real(a + b);
+        case BinaryOp::Sub:
+            return real(a - b);
+        case BinaryOp::Mul:
+            return real(a * b);
+        case BinaryOp::Div:
+            return real(a / b);
+        default:
+            return compare(a, b);
+        }
+    }
+    case TypeKind::Set: {
+        uint64_t a = bitsOf(*l), b = bitsOf(*r);
+        switch (be->op) {
+        case BinaryOp::Add:
+            return set(a | b);
+        case BinaryOp::Sub:
+            return set(a & ~b);
+        case BinaryOp::Mul:
+            return set(a & b);
+        case BinaryOp::Div:
+            return set(a ^ b);
+        case BinaryOp::Eq:
+            return boolean(a == b);
+        case BinaryOp::Neq:
+            return boolean(a != b);
+        case BinaryOp::Leq: // a is a subset of b
+            return boolean((a & ~b) == 0);
+        case BinaryOp::Geq: // a is a superset of b
+            return boolean((b & ~a) == 0);
+        default:
+            return std::nullopt;
+        }
+    }
+    case TypeKind::Boolean: {
+        bool a = bitsOf(*l), b = bitsOf(*r);
+        switch (be->op) {
+        case BinaryOp::And:
+            return boolean(a && b);
+        case BinaryOp::Or:
+            return boolean(a || b);
+        case BinaryOp::Eq:
+            return boolean(a == b);
+        case BinaryOp::Neq:
+            return boolean(a != b);
+        default:
+            return std::nullopt;
+        }
+    }
+    case TypeKind::Char:
+        return compare(bitsOf(*l), bitsOf(*r));
+    default:
+        return std::nullopt;
+    }
+}
+
+// A built-in function of constant arguments: ABS, ODD, ORD, CHR, FLT,
+// FLOOR, LSL, ASR and ROR, folded as at run time; also LEN of an array of
+// fixed length. nullopt for anything else,
+// including a wrong argument count (reported when the call is generated).
+std::optional<CodeGen::ConstValue> CodeGen::foldBuiltin(const DesignatorExpr& de) {
+    const Designator& d = *de.desig;
+    if (!d.selectors.empty())
+        return std::nullopt;
+    // SYSTEM.SIZE(T): the size of type T in bytes.
+    if (!sysAlias_.empty() && d.module == sysAlias_ && d.ident == "SIZE" && de.args->size() == 1) {
+        OberonTypePtr t = tryGetTypeArg(*de.args->front());
+        if (!t)
+            return std::nullopt;
+        llvm::DataLayout DL(llvmMod_.get());
+        return ConstValue{typeTable_["INTEGER"],
+                          intConst(static_cast<int64_t>(DL.getTypeAllocSize(toLLVM(t))))};
+    }
+    if (!refersToUniverse(d))
+        return std::nullopt;
+    // LEN of an array of fixed length is that length; of an open array, it
+    // is known only at run time. The array's type is looked up in this
+    // module, so an imported module's LEN constant is left out.
+    if (d.ident == "LEN" && de.args->size() == 1) {
+        if (constModules_ != &importedModules_)
+            return std::nullopt;
+        auto* a = dynamic_cast<const DesignatorExpr*>(de.args->front().get());
+        if (!a || a->args)
+            return std::nullopt;
+        auto t = typeOfDesig(*a->desig);
+        if (!t || t->kind != TypeKind::Array || t->isOpen)
+            return std::nullopt;
+        return ConstValue{typeTable_["INTEGER"], intConst(t->length)};
+    }
+    std::vector<ConstValue> args;
+    for (auto& a : *de.args) {
+        auto c = foldConst(*a);
+        if (!c)
+            return std::nullopt;
+        args.push_back(*c);
+    }
+    auto kind = [&](std::size_t i) { return args[i].type->kind; };
+    auto intOf = [&](std::size_t i) {
+        return llvm::cast<llvm::ConstantInt>(args[i].value)->getSExtValue();
+    };
+    auto bitsOf = [&](std::size_t i) {
+        return llvm::cast<llvm::ConstantInt>(args[i].value)->getZExtValue();
+    };
+    auto realOf = [&](std::size_t i) {
+        llvm::APFloat v = llvm::cast<llvm::ConstantFP>(args[i].value)->getValueAPF();
+        bool lost = false;
+        v.convert(llvm::APFloat::IEEEdouble(), llvm::APFloat::rmNearestTiesToEven, &lost);
+        return v.convertToDouble();
+    };
+    auto integer = [&](int64_t v) { return ConstValue{typeTable_["INTEGER"], intConst(v)}; };
+    auto real = [&](double v) {
+        return ConstValue{typeTable_["REAL"], llvm::ConstantFP::get(realTy(), v)};
+    };
+    const std::string& name = d.ident;
+    if (args.size() == 1) {
+        if (name == "ABS" && kind(0) == TypeKind::Integer)
+            return integer(intOf(0) < 0 ? static_cast<int64_t>(0 - static_cast<uint64_t>(intOf(0)))
+                                        : intOf(0));
+        if (name == "ABS" && kind(0) == TypeKind::Real)
+            return real(std::fabs(realOf(0)));
+        if (name == "ODD" && kind(0) == TypeKind::Integer)
+            return ConstValue{typeTable_["BOOLEAN"],
+                              llvm::ConstantInt::getBool(ctx_, (bitsOf(0) & 1) != 0)};
+        if (name == "ORD" && (kind(0) == TypeKind::Char || kind(0) == TypeKind::Boolean ||
+                              kind(0) == TypeKind::Set || kind(0) == TypeKind::Integer))
+            return integer(static_cast<int64_t>(bitsOf(0)));
+        if (name == "ORD" && kind(0) == TypeKind::Real) // the REAL's bit pattern
+            return ConstValue{
+                typeTable_["INTEGER"],
+                llvm::ConstantInt::get(intTy(), llvm::cast<llvm::ConstantFP>(args[0].value)
+                                                    ->getValueAPF()
+                                                    .bitcastToAPInt()
+                                                    .sextOrTrunc(intTy()->getBitWidth()))};
+        if (name == "ORD" && kind(0) == TypeKind::Nil)
+            return integer(0);
+        if (name == "CHR" && kind(0) == TypeKind::Integer)
+            return ConstValue{
+                typeTable_["CHAR"],
+                llvm::ConstantInt::get(llvm::Type::getInt8Ty(ctx_), bitsOf(0) & 0xFF)};
+        if (name == "FLT" && kind(0) == TypeKind::Integer)
+            return real(static_cast<double>(intOf(0)));
+        if (name == "FLOOR" && kind(0) == TypeKind::Real)
+            return integer(static_cast<int64_t>(std::floor(realOf(0))));
+        return std::nullopt;
+    }
+    if (args.size() == 2 && kind(0) == TypeKind::Integer && kind(1) == TypeKind::Integer &&
+        (name == "LSL" || name == "ASR" || name == "ROR")) {
+        // On a full INTEGER word, the count taken modulo the word size.
+        unsigned W = intTy()->getBitWidth();
+        uint64_t mask = W >= 64 ? ~uint64_t(0) : (uint64_t(1) << W) - 1;
+        auto n = static_cast<unsigned>(bitsOf(1) % W);
+        uint64_t x = static_cast<uint64_t>(intOf(0)) & mask;
+        if (name == "LSL")
+            return integer(static_cast<int64_t>(x << n));
+        if (name == "ASR")
+            return integer(intOf(0) >> n); // intOf is sign-extended from W bits
+        return integer(static_cast<int64_t>(n == 0 ? x : (x >> n | x << (W - n))));
+    }
+    return std::nullopt;
+}
+
 int64_t CodeGen::evalConstInt(const Expr& e) {
     if (auto* il = dynamic_cast<const IntLitExpr*>(&e))
         return parseIntLit(il->raw);

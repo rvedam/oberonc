@@ -13,6 +13,7 @@
 #include <array>
 #include <cerrno>
 #include <csignal>
+#include <format>
 #include <string>
 #include <fstream>
 #include <sstream>
@@ -650,6 +651,32 @@ static std::string inModule(std::string_view stmt) {
                        "VAR i: INTEGER; s: SET; p: P; b: BOOLEAN; c: CHAR; a: ARRAY 3 OF INTEGER;\n"
                        "BEGIN {}\nEND B.",
                        stmt);
+}
+
+TEST_CASE("CONST: a module-level constant must be a constant expression", "[codegen]") {
+    // It used to be dropped without a word, and failed only where used.
+    CHECK(tryCompile("MODULE B; CONST k = nope; END B.") ==
+          "codegen: CONST k is not a constant expression");
+}
+
+TEST_CASE("CONST: a local constant must be a constant expression", "[codegen]") {
+    // A parameter, or an address, is known only at run time.
+    CHECK(tryCompile("MODULE B; PROCEDURE P(n: INTEGER); CONST d = CHR(n); END P; END B.") ==
+          "codegen: CONST d is not a constant expression");
+    CHECK(tryCompile("MODULE B; IMPORT SYSTEM; VAR g: INTEGER;\n"
+                     "PROCEDURE P; CONST a = SYSTEM.ADR(g); b = a + 8; END P; END B.") ==
+          "codegen: CONST a is not a constant expression");
+    // Operands of mixed types are not a constant of either type.
+    CHECK(tryCompile("MODULE B; PROCEDURE P; CONST k = 2 * 1.5; END P; END B.") ==
+          "codegen: CONST k is not a constant expression");
+    // The same rule at both levels.
+    for (const char* decl : {"b = 1 < 1.5", "o = 1 + 1.5"}) {
+        std::string name(1, decl[0]);
+        CHECK(tryCompile(std::format("MODULE B; CONST {}; END B.", decl)) ==
+              "codegen: CONST " + name + " is not a constant expression");
+        CHECK(tryCompile(std::format("MODULE B; PROCEDURE P; CONST {}; END P; END B.", decl)) ==
+              "codegen: CONST " + name + " is not a constant expression");
+    }
 }
 
 TEST_CASE("Built-ins: a wrong argument count is an error", "[codegen][builtin]") {

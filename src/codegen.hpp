@@ -73,6 +73,10 @@ class CodeGen {
 
     // ---- Semantic state ----
     std::set<std::string> importedModules_;
+    // The modules whose constants a qualified name in a constant expression
+    // can name: this module's imports, or an imported module's own imports
+    // while its constants are folded.
+    const std::set<std::string>* constModules_ = &importedModules_;
     std::unordered_map<std::string, OberonTypePtr> typeTable_;
     std::unordered_map<OberonType*, llvm::Type*> llvmTypeCache_;
     // Keeps every OberonType we've cached alive so llvmTypeCache_ keys stay valid.
@@ -159,7 +163,7 @@ class CodeGen {
     void declareRuntime(const std::string& name, llvm::Type* ret,
                         llvm::ArrayRef<llvm::Type*> params);
     void loadModuleInterface(const std::string& alias, const std::string& modName);
-    void genConstDecls(const std::vector<ConstDecl>& decls, bool global);
+    void genConstDecls(const std::vector<ConstDecl>& decls);
     void genVarDecls(const std::vector<VarDecl>& decls, bool global);
     void declareProcs(const std::vector<std::shared_ptr<ProcDecl>>& procs);
     void genProc(const ProcDecl& pd);
@@ -309,6 +313,16 @@ class CodeGen {
     double parseRealLit(const std::string& raw);
     std::string parseStrContent(const std::string& raw); // strip delimiters
     int64_t evalConstInt(const Expr& e);                 // evaluate compile-time integer
+    // A constant expression's value, folded according to its type.
+    struct ConstValue {
+        OberonTypePtr type;
+        llvm::Constant* value;
+    };
+    // The value of e if it is a constant expression this compiler folds
+    // (literals, named constants, operators and set constructors over them),
+    // otherwise nullopt.
+    std::optional<ConstValue> foldConst(const Expr& e);
+    std::optional<ConstValue> foldBuiltin(const DesignatorExpr& de); // built-in of constants
 
     OberonTypePtr typeOfDesig(const Designator& d);
     OberonTypePtr exprType(const Expr& e); // best-effort static type, nullptr if unknown

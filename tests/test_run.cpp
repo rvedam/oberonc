@@ -607,6 +607,135 @@ END T.)";
         CHECK(run(src, w) == "x 123456 5 1 200 -5 1\n");
 }
 
+TEST_CASE("Run: constants of every type keep their type and value", "[run][import]") {
+    // BOOLEAN, SET, REAL and CHAR constants, defined from literals, other
+    // constants and operators: at module level, in a procedure and imported.
+    // A BOOLEAN read as an INTEGER would make ORD(TRUE) -1, and a SET typed
+    // INTEGER would make * a multiplication.
+    const char* lib = R"(MODULE L;
+CONST T* = TRUE; S* = {1, 3}; R* = 2.5; C* = "Z";
+END L.)";
+    const char* src = R"(MODULE T; IMPORT Out, SYSTEM, L;
+CONST t = TRUE; u = t; nb = ~FALSE; both = t & ~nb; lt = 1 < 2;
+  s = {1, 2} + {4}; s2 = s - {1}; full = -{};
+  r = 1.5 * 2.0; half = r / 6.0;
+  c = "A"; c2 = c; cle = c < "B";
+  n = 7 DIV 2; m = (-7) MOD 2; in = 2 IN s;
+VAR ch: ARRAY 2 OF CHAR;
+PROCEDURE P;
+  CONST ls = {3} + {5}; lb = ~t; lr = 2.0 * r;
+BEGIN Out.Int(SYSTEM.VAL(INTEGER, ls * {3}), 4); Out.Int(ORD(lb), 4); Out.Int(FLOOR(lr), 4)
+END P;
+BEGIN
+  Out.Int(ORD(t), 4); Out.Int(ORD(u), 4); Out.Int(ORD(nb), 4); Out.Int(ORD(both), 4);
+  Out.Int(ORD(lt), 4); Out.Int(SYSTEM.VAL(INTEGER, s), 4); Out.Int(SYSTEM.VAL(INTEGER, s2), 4);
+  Out.Int(SYSTEM.VAL(INTEGER, full), 4); Out.Int(FLOOR(r), 4); Out.Int(FLOOR(half * 10.0), 4);
+  Out.Int(ORD(c), 4); Out.Int(ORD(c2), 4); Out.Int(ORD(cle), 4);
+  Out.Int(n, 4); Out.Int(m, 4); Out.Int(ORD(in), 4);
+  P;
+  Out.Int(ORD(L.T), 4); Out.Int(SYSTEM.VAL(INTEGER, L.S), 4); Out.Int(FLOOR(L.R * 2.0), 4);
+  Out.Int(ORD(L.C), 4); ch := "Z"; IF ch = L.C THEN Out.String(" eq") END; Out.Ln
+END T.)";
+    for (bool w : {false, true})
+        CHECK(run(src, w, "", {lib}) ==
+              "   1   1   1   0   1  22  20  -1   3   5  65  65   1   3   1"
+              "   1   8   0   6   1  10   5  90 eq\n");
+}
+
+TEST_CASE("Run: built-in functions of constants are constants", "[run]") {
+    // At module level and in a procedure; # of a NaN is FALSE, as at run time.
+    const char* src = R"(MODULE T; IMPORT Out;
+CONST k = ORD("A"); eot = CHR(4); a = ABS(-3); o = ODD(3); f = FLT(2); fl = FLOOR(2.5);
+  sh = LSL(1, 4); sa = ASR(-16, 2); ro = ROR(2, 1); ra = ABS(-1.5);
+  nan = 0.0 / 0.0; ne = nan # nan; ob = ORD(1.5); on = ORD(NIL);
+VAR x: REAL; arr: ARRAY 7 OF CHAR;
+PROCEDURE P; CONST lk = ORD(CHR(66)) + 1; ln = LEN(arr); BEGIN Out.Int(lk, 4); Out.Int(ln, 2) END P;
+BEGIN
+  Out.Int(k, 4); Out.Int(ORD(eot), 4); Out.Int(a, 4); Out.Int(ORD(o), 4); Out.Int(FLOOR(f), 4);
+  Out.Int(fl, 4); Out.Int(sh, 4); Out.Int(sa, 4); Out.Int(ro, 4); Out.Int(FLOOR(ra * 2.0), 4);
+  Out.Int(ORD(ne), 4); x := 0.0; x := x / x; Out.Int(ORD(x # x), 4); P;
+  x := 1.5; Out.Int(ORD(ob = ORD(x)), 2); Out.Int(on, 2); Out.Ln
+END T.)";
+    for (bool w : {false, true})
+        CHECK(run(src, w) == "  65   4   3   1   2   2  16  -4   1   3   0   0  67 7 1 0\n");
+}
+
+TEST_CASE("Run: an imported LEN constant does not stop the importer", "[run][import]") {
+    // L2's constant names X, which T does not import: it is left out of
+    // T's view of L2 (a known limit), not an error in T.
+    const char* x = R"(MODULE X;
+VAR buf*: ARRAY 5 OF CHAR;
+END X.)";
+    const char* l2 = R"(MODULE L2; IMPORT X;
+CONST N* = LEN(X.buf); M* = 3;
+END L2.)";
+    const char* src = R"(MODULE T; IMPORT Out, L2;
+BEGIN Out.Int(L2.M, 2); Out.Ln
+END T.)";
+    for (bool w : {false, true})
+        CHECK(run(src, w, "", {x, l2}) == " 3\n");
+}
+
+TEST_CASE("Run: the most negative INTEGER DIV -1 folds as at run time", "[run]") {
+    // It wraps to itself; the remainder is 0.
+    const char* src = R"(MODULE T; IMPORT Out;
+CONST m = -9223372036854775807 - 1; q = m DIV (-1); r = m MOD (-1);
+BEGIN Out.Int(ORD(q = m), 2); Out.Int(r, 2); Out.Ln
+END T.)";
+    CHECK(run(src, false) == " 1 0\n");
+}
+
+TEST_CASE("Run: string NIL and SIZE constants and fields named like constants", "[run][import]") {
+    // r.name is the field, not the constant name; an imported string constant
+    // is copied whole; SYSTEM.SIZE, NIL and string comparisons are constants
+    // at module level.
+    const char* lib = R"(MODULE L;
+CONST Msg* = "hello, world of constants";
+END L.)";
+    const char* src = R"(MODULE T; IMPORT Out, SYSTEM, L;
+CONST name = "X"; sz = SYSTEM.SIZE(INTEGER); n = NIL; eq = "ab" = "ab"; lt = "ab" < "b";
+  e0 = 0X = ""; sub = {1} <= {1, 2}; sup = {1} >= {1, 2};
+TYPE R = RECORD name: ARRAY 8 OF CHAR END; P = POINTER TO R;
+VAR r: R; s: ARRAY 8 OF CHAR; m: ARRAY 32 OF CHAR; p: P;
+BEGIN
+  r.name := "hello"; s := "X";
+  IF s = r.name THEN Out.String("wrong") ELSE Out.String("field") END;
+  s := r.name; Out.String(" "); Out.String(s);
+  m := L.Msg; Out.String(" "); Out.String(m);
+  Out.Int(sz DIV SYSTEM.SIZE(INTEGER), 2); p := n; IF p = NIL THEN Out.String(" nil") END;
+  Out.Int(ORD(eq), 2); Out.Int(ORD(lt), 2); Out.Int(ORD(e0), 2); Out.Int(ORD(sub), 2);
+  Out.Int(ORD(sup), 2); Out.Ln
+END T.)";
+    for (bool w : {false, true})
+        CHECK(run(src, w, "", {lib}) == "field hello hello, world of constants 1 nil 1 1 1 1 0\n");
+}
+
+TEST_CASE("Run: a qualified name is a constant only of a module this one imports",
+          "[run][import]") {
+    // L is loaded only because L2 imports it: in T, L.C is the field of the
+    // variable L, not a constant. L2's own constant may name L's.
+    const char* lib = R"(MODULE L;
+CONST C* = "Z";
+END L.)";
+    const char* lib2 = R"(MODULE L2; IMPORT L;
+CONST D* = L.C;
+END L2.)";
+    const char* src = R"(MODULE T; IMPORT Out, L2;
+VAR L: RECORD C: CHAR END;
+PROCEDURE P; CONST k = L.C; END P;
+END T.)";
+    for (bool w : {false, true}) {
+        CHECK(run(src, w, "", {lib, lib2}) ==
+              "COMPILE ERROR: codegen: CONST k is not a constant expression");
+        CHECK(run(R"(MODULE T; IMPORT Out, L2;
+VAR L: RECORD C: CHAR END;
+BEGIN
+  L.C := "Q"; IF L.C = "Q" THEN Out.String("field") END; Out.Int(ORD(L2.D), 3); Out.Ln
+END T.)",
+                  w, "", {lib, lib2}) == "field 90\n");
+    }
+}
+
 TEST_CASE("Run: an imported module's constants, types, variables and procedures", "[run][import]") {
     const char* lib = R"(MODULE L; IMPORT Out;
 CONST Max* = 10; Twice* = Max * 2;
