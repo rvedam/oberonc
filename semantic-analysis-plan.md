@@ -489,7 +489,8 @@ except where a step deliberately fixes a bug, with a failing test first.
    Once they agree, codegen reads the model, and its name logic and
    `refersToUniverse` are deleted. The duplicate-declaration and access
    rules (read-only, levels) land here, one commit each, failing test
-   first.
+   first, as does declaration before use: a body may not call one of the
+   module's own procedures declared after it.
 2. **Types.** Type construction moves to the pass, and the model records
    every expression's type. In shadow mode, `exprType`/`typeOfDesig` are
    asserted equal to the model's answer, then deleted.
@@ -513,7 +514,9 @@ except where a step deliberately fixes a bug, with a failing test first.
 5. **Checks.** The type rules, one commit per group (assignment,
    comparison, parameter passing, built-in arguments, statements), each
    with tests. The open fixes land here: `exprType`'s procedure lookup,
-   `ASSERT` of a BOOLEAN, and `SYSTEM.VAL` not widening.
+   `ASSERT` of a BOOLEAN (its test is on the local branch
+   `wip/assert-boolean`), and `SYSTEM.VAL` not widening; also `NEW` of a
+   pointer to a record only, and `LEN` of an array only.
 6. **Errors with positions** throughout, and codegen's remaining
    user-facing errors become assertions.
 

@@ -305,8 +305,11 @@ before the built-in procedures table, so no table records a deviation:
    to an ordinary call ("unknown procedure: X"), with informative messages
    (the user's choice): "INCL requires 2 arguments", "INC requires at
    least 1 argument" (digits: simpler than words, user 2026-12-25).
-3. [ ] `ASSERT` requires a BOOLEAN. Its check trusts `exprType`, which
-   exposed two older typing bugs, fixed first:
+3. [ ] `ASSERT` requires a BOOLEAN. **Moved to the semantic analyzer**
+   (step 5, `semantic-analysis-plan.md`; decided 2026-12-27). The codegen
+   check and its test are kept on the local branch `wip/assert-boolean`;
+   the test becomes the analyzer's acceptance test. Its check trusts
+   `exprType`, which exposed two older typing bugs:
    - [x] Constants are folded according to their type (`foldConst`): an
      alias of a BOOLEAN constant was the INTEGER -1, a local constant not
      folded was typed INTEGER, a module-level one not folded (SET, REAL,
@@ -336,18 +339,26 @@ before the built-in procedures table, so no table records a deviation:
      not a constant.
    - [ ] `exprType` finds a called procedure through the scopes, not by its
      global name (a shadowing parameter; same-named nested procedures).
+     This is fix B. **Moved to the semantic analyzer** (step 1 resolves
+     names through the scopes, step 2 gives every call its type).
 4. [ ] `SYSTEM.VAL(T, x)` may not widen: `T`'s size must not exceed `x`'s.
+   **Moved to the semantic analyzer** (step 5, with the target
+   description's sizes).
 5. [ ] `ADC`, `SBC`, `UML` and `LED` are predeclared built-ins; there is no
    `SYSTEM.ADC`/`SBC`/`UML`/`LED`.
 6. [ ] `UML`'s result: an unsigned multiplication should give the low word
    as its result and leave the high word in H; oberonc returns the high
    word. Check the RISC5 specification first.
 
-Not pinned, for later: `PACK`, `UNPK` and `SYSTEM.LDPSR` are missing; `NEW`
-accepts a pointer to a non-record; `LEN` accepts a string constant; a body
-can call one of the module's own procedures declared after it (the
-canonical compiler requires the declaration first; `declareProcs` enters a
-whole level before any body).
+Not pinned, for later:
+- `PACK`, `UNPK` and `SYSTEM.LDPSR` are missing: codegen handlers, added
+  to the built-in tables (after fixes 5 and 6).
+- `NEW` accepts a pointer to a non-record, and `LEN` accepts a string
+  constant: type checks, in the semantic analyzer (step 5).
+- A body can call one of the module's own procedures declared after it
+  (the canonical compiler requires the declaration first; `declareProcs`
+  enters a whole level before any body): a name rule, in the semantic
+  analyzer (step 1).
 
 ## Semantic analysis pass (proposal, added 2026-12-25)
 
@@ -358,9 +369,19 @@ The proposal, reviewed 2026-12-27, with a migration in IR-identical
 steps and the decisions settled in review, is in
 `semantic-analysis-plan.md`: a separate
 pass (`OberonSemanticAnalyzer`) with a real symbol table and symbol
-files, replacing the re-parse of imported sources. It suggests moving
-fixes B, 3 and 4 above into the new pass, and doing fixes 5 and 6 and
-the 2.4 procedures table first.
+files, replacing the re-parse of imported sources. Fixes B, 3 and 4
+above moved into the pass (decided 2026-12-27), as did the checks under
+"Not pinned".
+
+Order of the remaining work:
+1. Fixes 5 and 6 (codegen-side built-ins).
+2. The 2.4 built-in procedures table (stash "built-in procedures table
+   (WIP)": drop its `withoutParentheses`, use `refersToUniverse` and fix
+   2's counts), then `PACK`, `UNPK` and `SYSTEM.LDPSR`.
+3. 2.5 and 2.6.
+4. The Expr/Stmt variants proposal (the analyzer's step 0).
+5. The analyzer's steps 1–6, including fixes B, 3 and 4.
+6. Phase 3.
 
 ## Trusting the generated code (added 2026-12-23, after 2.4)
 
